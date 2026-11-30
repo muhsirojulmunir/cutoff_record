@@ -222,15 +222,23 @@ function getEffectiveStage(row: ReturnRow): 'otw_office' | 'awaiting_appeal' | '
   const log = (row.return_logistics_status || '').toUpperCase();
 
   if (disputeAction === 'no_appeal_needed' || tglBanding.includes('tidak perlu')) return 'no_appeal_needed';
-  if (['ACCEPTED', 'CANCELLED', 'CLOSED', 'REFUND_PAID', 'COMPLETED', 'REJECTED'].includes(st)) return 'resolved';
-  if (disputeAction === 'appeal_submitted' || ['SELLER_DISPUTE', 'DISPUTING', 'DISPUTE_ONGOING', 'SELLER_DISPUTED'].includes(st) || tglBanding.includes('sudah')) return 'appeal_submitted';
-  if (!row.tgl_terima_brg && ['LOGISTICS_REQUEST_CREATED', 'LOGISTICS_PICKUP_DONE', 'LOGISTICS_IN_TRANSIT', 'IN_TRANSIT', 'PICKUP_DONE', 'SHIPPED', 'BUYER_SHIPPED_ITEM', 'SELLER_RECEIVING', 'AWAITING_BUYER_SHIP'].includes(log)) {
+  if ([
+    'ACCEPTED', 'CANCELLED', 'CLOSED', 'REFUND_PAID', 'COMPLETED', 'REJECTED',
+    'RETURN_OR_REFUND_REQUEST_COMPLETE', 'RETURN_OR_REFUND_REQUEST_SUCCESS',
+    'RETURN_OR_REFUND_REQUEST_CANCEL', 'RETURN_OR_REFUND_REQUEST_CANCELLED',
+    'REFUND_OR_RETURN_REQUEST_REJECT', 'RETURN_OR_REFUND_REQUEST_REJECT',
+    'RETURN_OR_REFUND_REQUEST_REJECTED', 'REPLACEMENT_REQUEST_COMPLETE',
+    'REPLACEMENT_REQUEST_CANCEL', 'REPLACEMENT_REQUEST_CANCELLED',
+    'REPLACEMENT_REQUEST_REJECT', 'REPLACEMENT_REQUEST_REJECTED',
+  ].includes(st)) return 'resolved';
+  if (disputeAction === 'appeal_submitted' || ['SELLER_DISPUTE', 'DISPUTING', 'DISPUTE_ONGOING', 'SELLER_DISPUTED', 'ARBITRATION_IN_PROGRESS', 'PLATFORM_ARBITRATION'].includes(st) || tglBanding.includes('sudah')) return 'appeal_submitted';
+  if (!row.tgl_terima_brg && (['LOGISTICS_REQUEST_CREATED', 'LOGISTICS_PICKUP_DONE', 'LOGISTICS_IN_TRANSIT', 'IN_TRANSIT', 'PICKUP_DONE', 'SHIPPED', 'BUYER_SHIPPED_ITEM', 'SELLER_RECEIVING', 'AWAITING_BUYER_SHIP', 'REPLACEMENT_REQUEST_AWAITING_BUYER_SHIP', 'REPLACEMENT_REQUEST_BUYER_SHIPPED_ITEM'].includes(log) || ['AWAITING_BUYER_SHIP', 'BUYER_SHIPPED_ITEM', 'SELLER_RECEIVING', 'REPLACEMENT_REQUEST_AWAITING_BUYER_SHIP', 'REPLACEMENT_REQUEST_BUYER_SHIPPED_ITEM'].includes(st))) {
     return 'otw_office';
   }
   if (!row.tgl_terima_brg && ['REQUESTED', 'RETURN_OR_REFUND_REQUEST_PENDING'].includes(st)) {
     return 'platform_review';
   }
-  if (row.needs_action || ['PROCESSING', 'SELLER_DISPUTE_PENDING', 'AWAITING_SELLER_REVIEW'].includes(st)) {
+  if (row.needs_action || ['PROCESSING', 'SELLER_DISPUTE_PENDING', 'AWAITING_SELLER_REVIEW', 'AWAITING_SELLER_ACTION', 'REJECT_RECEIVE_PACKAGE', 'RETURN_OR_REFUND_REQUEST_PARTIAL_REFUND_PENDING', 'REPLACEMENT_REQUEST_AWAITING_SELLER_ACTION', 'REPLACEMENT_REQUEST_PENDING', 'JUDGING'].includes(st)) {
     return 'awaiting_appeal';
   }
   return 'resolved';

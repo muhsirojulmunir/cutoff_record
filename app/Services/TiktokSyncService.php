@@ -1185,69 +1185,37 @@ class TiktokSyncService
         }
 
         $allReturns = [];
-        $path = '/return_refund/202309/returns/search';
-        $pageToken = null;
-        $maxPages = 10;
-        $pageCount = 0;
 
+        // Pass 1: Cari berdasarkan waktu update agar retur lama yang baru berubah status/dikirim balik ikut tertangkap
         try {
-            do {
-                $pageCount++;
-                $timestamp = time();
-
-                $queryParams = [
-                    'app_key'     => $account->app_key,
-                    'timestamp'   => (string) $timestamp,
-                    'shop_cipher' => $shopCipher,
-                    'page_size'   => '50',
-                ];
-
-                $bodyPayload = [
-                    'create_time_ge' => $timeFrom,
-                    'create_time_lt' => $timeTo,
-                ];
-                if (! empty($pageToken)) {
-                    $bodyPayload['page_token'] = $pageToken;
-                }
-                $bodyJson = json_encode($bodyPayload);
-
-                $sign = $this->generateSignature($path, $queryParams, $account->app_secret, $bodyJson);
-                $queryParams['sign'] = $sign;
-
-                $url = $this->openHost . $path . '?' . http_build_query($queryParams);
-
-                $response = Http::timeout(25)
-                    ->withHeaders([
-                        'x-tts-access-token' => $account->access_token,
-                        'Content-Type'       => 'application/json',
-                    ])
-                    ->withBody($bodyJson, 'application/json')
-                    ->send('POST', $url);
-
-                if ($response->successful()) {
-                    $res = $response->json();
-                    if (($res['code'] ?? -1) === 0) {
-                        $pageReturns = $res['data']['returns'] ?? [];
-                        if (! empty($pageReturns)) {
-                            foreach ($pageReturns as $ret) {
-                                $retId = (string) ($ret['return_id'] ?? $ret['id'] ?? '');
-                                if (! empty($retId)) {
-                                    $allReturns[$retId] = $ret;
-                                }
-                            }
-                        }
-                        $pageToken = $res['data']['next_page_token'] ?? null;
-                    } else {
-                        Log::warning('TikTok Returns API returned non-zero code: ' . ($res['message'] ?? 'Unknown'));
-                        break;
-                    }
-                } else {
-                    Log::warning('TikTok Returns API request failed: HTTP ' . $response->status() . ' - ' . $response->body());
-                    break;
-                }
-            } while (! empty($pageToken) && $pageCount < $maxPages);
+            $updatedReturns = $this->fetchReturnsRawByFilter($account, $shopCipher, [
+                'update_time_ge' => $timeFrom,
+                'update_time_lt' => $timeTo,
+            ]);
+            foreach ($updatedReturns as $retId => $ret) {
+                $allReturns[$retId] = $ret;
+            }
         } catch (\Throwable $e) {
-            Log::warning('TikTok Returns API search exception: ' . $e->getMessage());
+            $account->update([
+                'last_sync_status' => 'failed',
+                'last_sync_error'  => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+
+        // Pass 2: Jaring pengaman berdasarkan waktu buat (create_time) pada rentang yang sama
+        try {
+            $createdReturns = $this->fetchReturnsRawByFilter($account, $shopCipher, [
+                'create_time_ge' => $timeFrom,
+                'create_time_lt' => $timeTo,
+            ]);
+            foreach ($createdReturns as $retId => $ret) {
+                if (! isset($allReturns[$retId])) {
+                    $allReturns[$retId] = $ret;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('TikTok Returns API create_time pass notice: ' . $e->getMessage());
         }
 
         CutOffReturn::ensureReturnStageSchema();
@@ -1262,64 +1230,87 @@ class TiktokSyncService
         ) {
             $lastNoUrut = (int) (CutOffReturn::max('no_urut') ?? 0);
 
-            // 1. Proses retur resmi dari endpoint TikTok Returns API jika berhasil
+            // 1. Proses retur resmi dari endpoint TikTok Return & Refund API (/return_refund/202309/returns/search)
             foreach ($allReturns as $returnId => $ret) {
                 $orderId    = trim((string) ($ret['order_id'] ?? ''));
                 $createTime = ! empty($ret['create_time']) ? (int) $ret['create_time'] : time();
                 $returnDate = Carbon::createFromTimestamp($createTime, 'Asia/Jakarta')->format('Y-m-d');
 
-                $items = $ret['items'] ?? $ret['line_items'] ?? [];
+                $items = $ret['return_line_items']
+                    ?? $ret['return_items']
+                    ?? $ret['items']
+                    ?? $ret['line_items']
+                    ?? [];
                 $firstItem = $items[0] ?? [];
+
                 $totalQty = 0;
                 foreach ($items as $it) {
-                    $totalQty += (int) ($it['quantity'] ?? $it['amount'] ?? 1);
+                    $totalQty += max(1, (int) ($it['quantity'] ?? $it['amount'] ?? 1));
                 }
-                if ($totalQty <= 0) $totalQty = 1;
+                if ($totalQty <= 0) {
+                    $totalQty = 1;
+                }
 
-                $itemName = (string) ($firstItem['sku_name'] ?? $firstItem['product_name'] ?? 'Produk TikTok Shop');
+                $orderCourier = null;
+                $orderSku     = null;
+                if (! empty($orderId)) {
+                    $matchedOrder = CutOffOrder::where('order_number', $orderId)
+                        ->select(['shipping_courier', 'sku_utama'])
+                        ->first();
+                    $orderCourier = $matchedOrder?->shipping_courier;
+                    $orderSku     = $matchedOrder?->sku_utama;
+                }
+
+                $itemSku = ! empty($firstItem['seller_sku'])
+                    ? trim((string) $firstItem['seller_sku'])
+                    : (! empty($orderSku) ? trim((string) $orderSku) : null);
+
+                $itemName = $itemSku
+                    ?: (string) ($firstItem['sku_name'] ?? $firstItem['product_name'] ?? 'Produk TikTok Shop');
                 if (count($items) > 1) {
                     $itemName .= ' (+' . (count($items) - 1) . ' item lainnya)';
                 }
 
-                $reason = trim((string) ($ret['return_reason'] ?? $ret['reason'] ?? ''));
-                $status = trim((string) ($ret['return_status'] ?? $ret['status'] ?? ''));
-                $statusUpper = strtoupper($status);
-                $dueDateEpoch = ! empty($ret['deadline']) ? (int) $ret['deadline'] : (! empty($ret['due_date']) ? (int) $ret['due_date'] : null);
-                if ($dueDateEpoch && $dueDateEpoch > 9999999999) {
-                    $dueDateEpoch = (int) ($dueDateEpoch / 1000);
+                $reason = trim((string) ($ret['return_reason_text'] ?? $ret['return_reason'] ?? $ret['reason'] ?? ''));
+                $rawStatus = trim((string) ($ret['return_status'] ?? $ret['status'] ?? ''));
+                $arbitrationStatus = strtoupper(trim((string) ($ret['arbitration_status'] ?? '')));
+
+                // Jika masuk arbitrase/mediasi TikTok yang aktif dan belum selesai, tandai status agar masuk antrean Banding
+                $effectiveReturnStatus = $rawStatus;
+                if (
+                    $arbitrationStatus === 'IN_PROGRESS'
+                    && ! in_array(strtoupper($rawStatus), CutOffReturn::CLOSED_STATUSES, true)
+                ) {
+                    $effectiveReturnStatus = 'ARBITRATION_IN_PROGRESS';
                 }
-                $dueDate = $dueDateEpoch ? Carbon::createFromTimestamp($dueDateEpoch, 'Asia/Jakarta') : null;
-                $refundAmount = ! empty($ret['refund_amount'])
-                    ? (float) $ret['refund_amount']
-                    : (! empty($ret['return_amount']) ? (float) $ret['return_amount'] : null);
+
+                $dueDateEpoch = $this->extractTiktokReturnDueDateEpoch($ret);
+                $dueDate      = $dueDateEpoch ? Carbon::createFromTimestamp($dueDateEpoch, 'Asia/Jakarta') : null;
+                $refundAmount = $this->extractTiktokRefundAmount($ret, $items);
 
                 $keteranganParts = [];
-                if (! empty($status)) $keteranganParts[] = "[{$status}]";
-                if (! empty($reason)) $keteranganParts[] = $reason;
+                if (! empty($rawStatus)) {
+                    $keteranganParts[] = "[{$rawStatus}]";
+                }
+                if ($arbitrationStatus !== '' && $arbitrationStatus !== 'NONE') {
+                    $keteranganParts[] = "[Arbitrase: {$arbitrationStatus}]";
+                }
+                if (! empty($reason)) {
+                    $keteranganParts[] = $reason;
+                }
                 $keterangan = implode(' ', $keteranganParts);
 
-                $trackingNumber = $ret['tracking_number'] ?? $ret['return_tracking_number'] ?? null;
+                $trackingNumber = trim((string) ($ret['return_tracking_number'] ?? $ret['tracking_number'] ?? '')) ?: null;
 
-                $existing = CutOffReturn::where('marketplace', 'TT')
-                    ->where(function ($q) use ($returnId, $orderId) {
-                        $q->where('no_retur', $returnId);
-                        if (! empty($orderId)) {
-                            $q->orWhere('no_invoice_mp', $orderId);
-                        }
-                    })
-                    ->first();
-
-                $orderCourier = ! empty($orderId)
-                    ? CutOffOrder::where('order_number', $orderId)->value('shipping_courier')
-                    : null;
+                $existing = $this->findExistingTiktokReturn((string) $returnId, $orderId);
 
                 $stagePayload = CutOffReturn::resolveSyncStagePayload([
-                    'return_status'           => $status,
+                    'return_status'           => $effectiveReturnStatus,
                     'return_logistics_status' => $ret['reverse_logistics_status'] ?? $ret['logistics_status'] ?? $ret['shipment_status'] ?? null,
                     'due_date_epoch'          => $dueDateEpoch,
                     'shipped_epoch'           => $ret['handover_time'] ?? $ret['ship_time'] ?? $ret['update_time'] ?? $createTime,
                     'api_eta_epoch'           => $ret['estimated_delivery_time'] ?? $ret['delivery_due_date'] ?? null,
-                    'courier'                 => $ret['return_provider_name'] ?? $orderCourier ?? '',
+                    'courier'                 => $ret['return_provider_name'] ?? $ret['shipping_provider_name'] ?? $orderCourier ?? '',
                     'existing'                => $existing,
                 ]);
 
@@ -1329,10 +1320,10 @@ class TiktokSyncService
                         'jml_produk_mp'  => $totalQty ?: $existing->jml_produk_mp,
                         'keterangan'     => $keterangan ?: $existing->keterangan,
                         'barcode'        => $trackingNumber ?: $existing->barcode,
-                        'no_retur'       => $returnId ?: $existing->no_retur,
+                        'no_retur'       => (string) $returnId ?: $existing->no_retur,
                         'no_invoice_mp'  => $orderId ?: $existing->no_invoice_mp,
                         'due_date'       => $dueDate ?: $existing->due_date,
-                        'return_status'  => $status ?: $existing->return_status,
+                        'return_status'  => $effectiveReturnStatus ?: $existing->return_status,
                         'refund_amount'  => $refundAmount ?: $existing->refund_amount,
                     ], $stagePayload));
                     $updatedCount++;
@@ -1345,12 +1336,12 @@ class TiktokSyncService
                         'nama_barang_mp' => $itemName,
                         'jml_produk_mp'  => $totalQty,
                         'no_invoice_mp'  => $orderId,
-                        'no_retur'       => $returnId,
+                        'no_retur'       => (string) $returnId,
                         'tgl_rj'         => $returnDate,
                         'keterangan'     => $keterangan,
                         'barcode'        => $trackingNumber,
                         'due_date'       => $dueDate,
-                        'return_status'  => $status ?: null,
+                        'return_status'  => $effectiveReturnStatus ?: null,
                         'refund_amount'  => $refundAmount,
                     ], $stagePayload));
                     $createdCount++;
@@ -1365,14 +1356,14 @@ class TiktokSyncService
                         $cutOffOrder->update([
                             'order_status'  => 'RJ (Retur)',
                             'cancel_by'     => 'buyer',
-                            'cancel_reason' => $reason ?: "Retur TikTok ({$status})",
+                            'cancel_reason' => $reason ?: "Retur TikTok ({$rawStatus})",
                         ]);
                         $ordersLinkedCount++;
                     }
                 }
             }
 
-            // 2. Proteksi Tambahan: Sinkronkan pesanan TikTok yang berstatus retur dari cut_off_orders
+            // 2. Proteksi Tambahan: Sinkronkan pesanan TikTok di cut_off_orders yang sudah berstatus retur (bukan batal sebelum kirim)
             $startDateStr = Carbon::createFromTimestamp($timeFrom, 'Asia/Jakarta')->startOfDay()->toDateTimeString();
             $endDateStr   = Carbon::createFromTimestamp($timeTo, 'Asia/Jakarta')->endOfDay()->toDateTimeString();
 
@@ -1380,7 +1371,7 @@ class TiktokSyncService
                 ->where(function ($q) {
                     $q->where('order_status', 'like', '%RJ%')
                       ->orWhere('order_status', 'like', '%Retur%')
-                      ->orWhereNotNull('cancel_reason');
+                      ->orWhere('order_status', 'like', '%REFUND%');
                 })
                 ->whereBetween('order_date', [$startDateStr, $endDateStr])
                 ->get();
@@ -1394,22 +1385,39 @@ class TiktokSyncService
                 if (! $existing) {
                     $lastNoUrut++;
                     $orderDate = $order->order_date ? $order->order_date->format('Y-m-d') : now()->format('Y-m-d');
-                    CutOffReturn::create([
+                    $fallbackStatus = stripos((string) $order->order_status, 'Selesai') !== false
+                        ? 'RETURN_OR_REFUND_REQUEST_COMPLETE'
+                        : 'RETURN_OR_REFUND_REQUEST_PENDING';
+
+                    $stagePayload = CutOffReturn::resolveSyncStagePayload([
+                        'return_status' => $fallbackStatus,
+                        'shipped_epoch' => $order->order_date?->timestamp ?? time(),
+                        'courier'       => $order->shipping_courier ?? '',
+                    ]);
+
+                    CutOffReturn::create(array_merge([
                         'no_urut'        => $lastNoUrut,
                         'marketplace'    => 'TT',
                         'tgl_input_mp'   => $orderDate,
-                        'nama_barang_mp' => $order->product_name ?? 'Produk TikTok Shop',
+                        'nama_barang_mp' => $order->sku_utama ?: ($order->product_name ?? 'Produk TikTok Shop'),
                         'jml_produk_mp'  => $order->qty ?: 1,
                         'no_invoice_mp'  => $orderNum,
                         'no_retur'       => 'RET-TT-' . $orderNum,
                         'tgl_rj'         => $orderDate,
                         'keterangan'     => "[{$order->order_status}] " . ($order->cancel_reason ?? 'Pengajuan retur TikTok'),
                         'barcode'        => $order->shipping_courier,
-                    ]);
+                        'return_status'  => $fallbackStatus,
+                    ], $stagePayload));
                     $createdCount++;
                 }
             }
         });
+
+        $account->update([
+            'last_synced_at'   => now(),
+            'last_sync_status' => 'success',
+            'last_sync_error'  => null,
+        ]);
 
         return [
             'total_fetched' => count($allReturns),
@@ -1418,6 +1426,206 @@ class TiktokSyncService
             'orders_linked' => $ordersLinkedCount,
             'message'       => "Sinkronisasi Retur TikTok sukses! {$createdCount} retur baru ditambahkan, {$updatedCount} diperbarui, dan {$ordersLinkedCount} pesanan di Pesanan Cut Off otomatis disinkronkan ke status 'RJ (Retur)'.",
         ];
+    }
+
+    /**
+     * Panggil POST /return_refund/202309/returns/search dengan paginasi query parameter page_token.
+     *
+     * @param  array<string, int>  $timeFilter
+     * @return array<string, array<string, mixed>>
+     */
+    private function fetchReturnsRawByFilter(
+        TiktokAccount $account,
+        string $shopCipher,
+        array $timeFilter,
+        int $maxPages = 10
+    ): array {
+        $results   = [];
+        $path      = '/return_refund/202309/returns/search';
+        $pageToken = null;
+        $pageCount = 0;
+
+        do {
+            $pageCount++;
+            $timestamp = time();
+
+            $queryParams = [
+                'app_key'     => $account->app_key,
+                'timestamp'   => (string) $timestamp,
+                'shop_cipher' => $shopCipher,
+                'page_size'   => '50',
+            ];
+            if (! empty($pageToken)) {
+                $queryParams['page_token'] = $pageToken;
+            }
+
+            $bodyJson = json_encode($timeFilter);
+            $sign     = $this->generateSignature($path, $queryParams, $account->app_secret, $bodyJson);
+            $queryParams['sign'] = $sign;
+
+            $url = $this->openHost . $path . '?' . http_build_query($queryParams);
+
+            $response = Http::timeout(25)
+                ->withHeaders([
+                    'x-tts-access-token' => $account->access_token,
+                    'Content-Type'       => 'application/json',
+                ])
+                ->withBody($bodyJson, 'application/json')
+                ->send('POST', $url);
+
+            if (! $response->successful()) {
+                $errData = $response->json();
+                $detail  = is_array($errData) ? ($errData['message'] ?? $response->body()) : $response->body();
+                throw new RuntimeException($this->formatTiktokReturnApiError((string) $response->status(), (string) $detail));
+            }
+
+            $res = $response->json();
+            if (($res['code'] ?? -1) !== 0) {
+                $code = (string) ($res['code'] ?? -1);
+                $msg  = (string) ($res['message'] ?? 'Unknown error');
+                throw new RuntimeException($this->formatTiktokReturnApiError($code, $msg));
+            }
+
+            $pageReturns = $res['data']['return_orders'] ?? $res['data']['returns'] ?? [];
+            foreach ($pageReturns as $ret) {
+                $retId = trim((string) ($ret['return_id'] ?? $ret['id'] ?? ''));
+                if ($retId !== '') {
+                    $results[$retId] = $ret;
+                }
+            }
+
+            $pageToken = $res['data']['next_page_token'] ?? null;
+        } while (! empty($pageToken) && $pageCount < $maxPages);
+
+        return $results;
+    }
+
+    /**
+     * Format pesan error TikTok Return API agar admin tahu jika API scope belum aktif / perlu otorisasi ulang.
+     */
+    private function formatTiktokReturnApiError(string $code, string $message): string
+    {
+        $combined = strtolower($code . ' ' . $message);
+        $isPermissionIssue = str_contains($combined, 'permission')
+            || str_contains($combined, 'scope')
+            || str_contains($combined, 'auth')
+            || str_contains($combined, 'forbidden')
+            || str_contains($combined, '401')
+            || str_contains($combined, '403')
+            || str_contains($combined, '10500')
+            || str_contains($combined, '36009');
+
+        $hint = $isPermissionIssue
+            ? " Pastikan API Scope 'Return & Refund Basic' (seller.return_refund.basic) sudah diaktifkan di TikTok Shop Partner Center lalu klik Hubungkan Ulang Toko di menu Pengaturan > Integrasi TikTok."
+            : '';
+
+        return "TikTok Return API error ({$code}): {$message}.{$hint}";
+    }
+
+    /**
+     * Ekstrak deadline aksi seller terdekat dari payload TikTok Return API v202309.
+     */
+    private function extractTiktokReturnDueDateEpoch(array $ret): ?int
+    {
+        $normalize = static function ($raw): ?int {
+            if (empty($raw) || ! is_numeric($raw)) {
+                return null;
+            }
+            $val = (int) $raw;
+            return $val > 9999999999 ? (int) ($val / 1000) : $val;
+        };
+
+        $nextActions = $ret['seller_next_action_response'] ?? null;
+        if (is_array($nextActions)) {
+            $deadlines = [];
+            if (isset($nextActions['deadline'])) {
+                $ts = $normalize($nextActions['deadline']);
+                if ($ts) {
+                    $deadlines[] = $ts;
+                }
+            } else {
+                foreach ($nextActions as $actionItem) {
+                    if (is_array($actionItem) && ! empty($actionItem['deadline'])) {
+                        $ts = $normalize($actionItem['deadline']);
+                        if ($ts) {
+                            $deadlines[] = $ts;
+                        }
+                    }
+                }
+            }
+            if (! empty($deadlines)) {
+                return min($deadlines);
+            }
+        }
+
+        return $normalize($ret['deadline'] ?? $ret['due_date'] ?? null);
+    }
+
+    /**
+     * Ekstrak total nominal refund dari object atau scalar refund_amount TikTok API.
+     *
+     * @param  array<string, mixed>  $ret
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    private function extractTiktokRefundAmount(array $ret, array $items): ?float
+    {
+        $parseAmountObj = static function ($val): float {
+            if (is_numeric($val)) {
+                return (float) $val;
+            }
+            if (is_array($val)) {
+                foreach (['refund_total', 'refund_subtotal', 'total_amount', 'amount'] as $key) {
+                    if (isset($val[$key]) && is_numeric($val[$key])) {
+                        return (float) $val[$key];
+                    }
+                }
+            }
+            return 0.0;
+        };
+
+        $orderLevel = $parseAmountObj($ret['refund_amount'] ?? $ret['return_amount'] ?? null);
+        if ($orderLevel > 0) {
+            return $orderLevel;
+        }
+
+        $sum = 0.0;
+        foreach ($items as $item) {
+            $sum += $parseAmountObj($item['refund_amount'] ?? $item['return_amount'] ?? null);
+        }
+
+        return $sum > 0 ? $sum : null;
+    }
+
+    /**
+     * Cari record retur TikTok yang sudah ada berdasarkan no_retur resmi atau fallback order ID tanpa menimpa return_id lain.
+     */
+    private function findExistingTiktokReturn(string $returnId, string $orderId): ?CutOffReturn
+    {
+        if ($returnId !== '') {
+            $byReturnId = CutOffReturn::where('marketplace', 'TT')
+                ->where('no_retur', $returnId)
+                ->first();
+            if ($byReturnId) {
+                return $byReturnId;
+            }
+        }
+
+        if ($orderId !== '') {
+            return CutOffReturn::where('marketplace', 'TT')
+                ->where('no_invoice_mp', $orderId)
+                ->where(function ($q) use ($returnId) {
+                    $q->whereNull('no_retur')
+                      ->orWhere('no_retur', '')
+                      ->orWhere('no_retur', 'like', 'RET-TT-%')
+                      ->orWhere('no_retur', 'like', 'RJ/%');
+                    if ($returnId !== '') {
+                        $q->orWhere('no_retur', $returnId);
+                    }
+                })
+                ->first();
+        }
+
+        return null;
     }
 
     /**
