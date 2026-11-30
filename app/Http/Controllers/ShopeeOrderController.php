@@ -220,10 +220,12 @@ class ShopeeOrderController extends Controller
             $orders = $query->paginate(20)->withQueryString();
             $orders->getCollection()->each->makeHidden(['raw_payload']);
 
-            $allMatchingOrderSns = (clone $query)->limit(2000)->pluck('order_sn')->values()->all();
-            if ($orders->total() <= 200) {
-                $allMatchingOrders = (clone $query)->limit(200)->get()->each->makeHidden(['raw_payload'])->values()->all();
-            }
+            $allMatchingCollection = (clone $query)->limit(2000)->get();
+            $allMatchingOrderSns = $allMatchingCollection->pluck('order_sn')->values()->all();
+            $allMatchingOrders = $allMatchingCollection->each
+                ->makeHidden(['raw_payload', 'recipient_data', 'package_list_json'])
+                ->values()
+                ->all();
         }
 
         return Inertia::render('Shopee/Orders', [

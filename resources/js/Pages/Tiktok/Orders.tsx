@@ -38,6 +38,7 @@ import {
   ShopeeOrderType,
   ShopeeOrdersPageProps,
   ShopeePrintStatusFilter,
+  ShopeePrintWaybillOutcome,
   ShopeeRefreshDetailResponse,
   ShopeeShipResult,
   ShopeeSubTab,
@@ -49,6 +50,15 @@ export interface TiktokOrdersPageProps extends ShopeeOrdersPageProps {
 }
 
 const MAX_SHOPEE_BATCH = 50;
+const RELOAD_ORDER_PROPS = [
+  'orders',
+  'tabCounts',
+  'orderTypeCounts',
+  'account',
+  'carriers',
+  'allMatchingOrderSns',
+  'allMatchingOrders',
+] as const;
 const URGENT_DEADLINE_MS = 6 * 60 * 60 * 1000;
 const LIVE_AUTO_SYNC_INTERVAL_SEC = 5;
 const INITIAL_AUTO_SYNC_STALE_MS = 4_000;
@@ -698,7 +708,7 @@ export default function TiktokOrdersPage({
 
   const reloadAfterSync = useCallback(() => {
     router.reload({
-      only: ['orders', 'tabCounts', 'orderTypeCounts', 'account', 'carriers'],
+      only: [...RELOAD_ORDER_PROPS],
     });
   }, []);
 
@@ -1111,15 +1121,13 @@ export default function TiktokOrdersPage({
     }
   };
 
-  // Selection computed sets across all pages
+  // Selection computed sets across all pages (deduplicated + always include visible rows)
   const allAvailableSns = useMemo(() => {
-    if (allMatchingOrderSns && allMatchingOrderSns.length > 0) {
-      return allMatchingOrderSns;
-    }
-    return orders.data.map((o) => o.order_sn);
+    const merged = [...(allMatchingOrderSns ?? []), ...orders.data.map((o) => o.order_sn)];
+    return Array.from(new Set(merged));
   }, [allMatchingOrderSns, orders.data]);
 
-  const totalMatchingCount = orders.total ?? allAvailableSns.length;
+  const totalMatchingCount = Math.max(orders.total ?? 0, allAvailableSns.length);
 
   const orderMap = useMemo(() => {
     const map = new Map<string, ShopeeOrderRecord>();
@@ -1197,8 +1205,10 @@ export default function TiktokOrdersPage({
   );
 
   const totalSelectedCount = selectedOrderSns.length;
-  const isAllSelected = allAvailableSns.length > 0 && totalSelectedCount >= allAvailableSns.length;
-  const isSomeSelected = totalSelectedCount > 0 && !isAllSelected;
+  const isAllSelected =
+    allAvailableSns.length > 0 && allAvailableSns.every((sn) => selectedSet.has(sn));
+  const isSomeSelected =
+    allAvailableSns.some((sn) => selectedSet.has(sn)) && !isAllSelected;
 
   useEffect(() => {
     if (masterCheckboxRef.current) {
@@ -1233,27 +1243,24 @@ export default function TiktokOrdersPage({
   }, [revokeActiveBlobUrl]);
 
   const openWaybillPdfStream = useCallback(
-    async (targetOrders: ShopeeOrderRecord[], isMass: boolean) => {
-      if (printingTarget !== null) return;
+    async (targetOrders: ShopeeOrderRecord[], isMass: boolean): Promise<ShopeePrintWaybillOutcome> => {
+      if (printingTarget !== null) {
+        return { ok: false, error: 'Sedang menyiapkan dokumen resi lain, mohon tunggu sebentar.' };
+      }
 
       const eligible = targetOrders.filter((o) => !isWaybillBlockedStatus(o.order_status, o.shipping_carrier));
       if (eligible.length === 0) {
-        showToast('error', 'Pesanan yang dipilih belum diproses atau dibatalkan sehingga resi belum dapat dicetak.');
-        return;
+        const msg = 'Pesanan yang dipilih belum diproses atau dibatalkan sehingga resi belum dapat dicetak.';
+        showToast('error', msg);
+        return { ok: false, error: msg };
       }
 
-      const capped = eligible.slice(0, MAX_SHOPEE_BATCH);
+      const capped = eligible;
       const skippedIneligible = targetOrders.length - eligible.length;
-      const truncatedCount = Math.max(0, eligible.length - MAX_SHOPEE_BATCH);
 
       const warnings: string[] = [];
       if (skippedIneligible > 0) {
         warnings.push(`${skippedIneligible} pesanan dilewati karena belum diproses atau dibatalkan.`);
-      }
-      if (truncatedCount > 0) {
-        warnings.push(
-          `Shopee membatasi maksimal ${MAX_SHOPEE_BATCH} pesanan per PDF massal; ${truncatedCount} pesanan sisanya tidak disertakan pada batch ini.`
-        );
       }
 
       waybillAbortRef.current?.abort();
@@ -1308,16 +1315,20 @@ export default function TiktokOrdersPage({
           const concurrency = 3;
           const results: Array<{ orderSn: string; bytes?: ArrayBuffer; error?: string }> = [];
           for (let i = 0; i < capped.length; i += concurrency) {
-            if (controller.signal.aborted || !isMountedRef.current) return;
+            if (controller.signal.aborted || !isMountedRef.current) {
+              return { ok: false, error: 'Permintaan cetak resi dibatalkan.' };
+            }
             const batch = capped.slice(i, i + concurrency);
             const batchResults = await Promise.all(batch.map((o) => fetchSinglePdfBytes(o.order_sn)));
             results.push(...batchResults);
           }
 
-          if (controller.signal.aborted || !isMountedRef.current) return;
+          if (controller.signal.aborted || !isMountedRef.current) {
+            return { ok: false, error: 'Permintaan cetak resi dibatalkan.' };
+          }
 
           const mergedPdf = await PDFDocument.create();
-          let successCount = 0;
+          const readyOrderSns: string[] = [];
           const failedOrders: string[] = [];
 
           for (const item of results) {
@@ -1329,21 +1340,21 @@ export default function TiktokOrdersPage({
               const srcDoc = await PDFDocument.load(item.bytes, { ignoreEncryption: true });
               const copiedPages = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
               copiedPages.forEach((page) => mergedPdf.addPage(page));
-              successCount++;
+              readyOrderSns.push(item.orderSn);
             } catch (mergeErr) {
               console.warn(`Gagal menggabungkan PDF resi ${item.orderSn}:`, mergeErr);
               failedOrders.push(`${item.orderSn} (format PDF tidak valid)`);
             }
           }
 
+          const successCount = readyOrderSns.length;
           if (successCount === 0 || mergedPdf.getPageCount() === 0) {
-            showToast(
-              'error',
+            const errMsg =
               failedOrders.length > 0
                 ? `Gagal menyiapkan PDF Resi TikTok massal: ${failedOrders[0]}`
-                : 'Gagal menyiapkan PDF Resi TikTok massal.'
-            );
-            return;
+                : 'Gagal menyiapkan PDF Resi TikTok massal.';
+            showToast('error', errMsg);
+            return { ok: false, error: errMsg };
           }
 
           if (failedOrders.length > 0) {
@@ -1352,7 +1363,9 @@ export default function TiktokOrdersPage({
 
           const mergedBytes = await mergedPdf.save();
           const mergedBlob = new Blob([new Uint8Array(mergedBytes)], { type: 'application/pdf' });
-          if (controller.signal.aborted || !isMountedRef.current) return;
+          if (controller.signal.aborted || !isMountedRef.current) {
+            return { ok: false, error: 'Permintaan cetak resi dibatalkan.' };
+          }
 
           revokeActiveBlobUrl();
           const blobUrl = URL.createObjectURL(mergedBlob);
@@ -1373,8 +1386,8 @@ export default function TiktokOrdersPage({
             `PDF Resi Massal TikTok (${successCount} pesanan) berhasil digabungkan dalam 1 dokumen dan siap dicetak.`
           );
 
-          router.reload({ only: ['orders', 'tabCounts'] });
-          return;
+          router.reload({ only: [...RELOAD_ORDER_PROPS] });
+          return { ok: true, readyOrderSns, warnings };
         }
 
         const response = isMass
@@ -1402,11 +1415,13 @@ export default function TiktokOrdersPage({
               },
             });
 
-        if (controller.signal.aborted || !isMountedRef.current) return;
+        if (controller.signal.aborted || !isMountedRef.current) {
+          return { ok: false, error: 'Permintaan cetak resi dibatalkan.' };
+        }
 
         const contentType = response.headers.get('content-type') ?? '';
         if (!response.ok || !contentType.toLowerCase().includes('application/pdf')) {
-          let errMessage = `Gagal menyiapkan PDF Resi Shopee (HTTP ${response.status}).`;
+          let errMessage = `Gagal menyiapkan PDF Resi TikTok (HTTP ${response.status}).`;
           try {
             const payload = (await response.json()) as { message?: string };
             if (payload?.message) errMessage = payload.message;
@@ -1414,19 +1429,22 @@ export default function TiktokOrdersPage({
             // Non-JSON response
           }
           showToast('error', errMessage);
-          return;
+          return { ok: false, error: errMessage };
         }
 
         const blob = await response.blob();
-        if (controller.signal.aborted || !isMountedRef.current) return;
+        if (controller.signal.aborted || !isMountedRef.current) {
+          return { ok: false, error: 'Permintaan cetak resi dibatalkan.' };
+        }
         if (blob.size === 0) {
-          showToast('error', 'Dokumen PDF Resi kosong dari Shopee.');
-          return;
+          const errMsg = 'Dokumen PDF Resi kosong dari TikTok.';
+          showToast('error', errMsg);
+          return { ok: false, error: errMsg };
         }
 
         const fallbackFilename = isMass
-          ? `resi-shopee-massal-${capped.length}-pesanan-thermal.pdf`
-          : `resi-shopee-${capped[0].order_sn}-thermal-100x150.pdf`;
+          ? `resi-tiktok-massal-${capped.length}-pesanan-thermal.pdf`
+          : `resi-tiktok-${capped[0].order_sn}-thermal-100x150.pdf`;
         const filename = extractFilenameFromHeader(
           response.headers.get('content-disposition'),
           fallbackFilename
@@ -1459,15 +1477,17 @@ export default function TiktokOrdersPage({
             : `PDF Resi Thermal 100x150mm untuk ${capped[0].order_sn} siap dicetak.`
         );
 
-        router.reload({ only: ['orders', 'tabCounts'] });
+        router.reload({ only: [...RELOAD_ORDER_PROPS] });
+        return { ok: true, readyOrderSns: capped.map((o) => o.order_sn), warnings };
       } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (isMountedRef.current) {
-          showToast(
-            'error',
-            err instanceof Error ? err.message : 'Kendala jaringan saat mengunduh PDF Resi.'
-          );
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return { ok: false, error: 'Permintaan cetak resi dibatalkan.' };
         }
+        const errMsg = err instanceof Error ? err.message : 'Kendala jaringan saat mengunduh PDF Resi.';
+        if (isMountedRef.current) {
+          showToast('error', errMsg);
+        }
+        return { ok: false, error: errMsg };
       } finally {
         if (waybillAbortRef.current === controller) {
           waybillAbortRef.current = null;
@@ -1488,8 +1508,10 @@ export default function TiktokOrdersPage({
   );
 
   const handlePrintMassWaybillWithOrders = useCallback(
-    async (targetOrders: ShopeeOrderRecord[]) => {
-      if (targetOrders.length === 0) return;
+    async (targetOrders: ShopeeOrderRecord[]): Promise<ShopeePrintWaybillOutcome> => {
+      if (targetOrders.length === 0) {
+        return { ok: false, error: 'Tidak ada pesanan yang dipilih untuk dicetak.' };
+      }
       return await openWaybillPdfStream(targetOrders, true);
     },
     [openWaybillPdfStream]
@@ -1531,7 +1553,7 @@ export default function TiktokOrdersPage({
           setDrawerOrder((cur) => (cur?.order_sn === payload.order.order_sn ? payload.order : cur));
         }
         showToast('success', payload.message || `Detail ${order.order_sn} diperbarui.`);
-        router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+        router.reload({ only: [...RELOAD_ORDER_PROPS] });
       } catch (err: unknown) {
         if (isMountedRef.current) {
           showToast(
@@ -1586,7 +1608,7 @@ export default function TiktokOrdersPage({
       }
       setCancelTarget(null);
       showToast('success', payload.message);
-      router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+      router.reload({ only: [...RELOAD_ORDER_PROPS] });
     } catch (err: unknown) {
       if (isMountedRef.current) {
         showToast(
@@ -1627,7 +1649,7 @@ export default function TiktokOrdersPage({
     }
     setShipModal((prev) => ({ ...prev, show: false }));
     showToast('success', result.message || `Pengiriman ${result.order_sn} berhasil diatur. Menyiapkan resi...`);
-    router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+    router.reload({ only: [...RELOAD_ORDER_PROPS] });
 
     const targetOrder: ShopeeOrderRecord = result.order ?? {
       id: 0,
@@ -1674,7 +1696,7 @@ export default function TiktokOrdersPage({
       const succeededSet = new Set(result.succeeded.map((s) => s.order_sn));
       setSelectedOrderSns((prev) => prev.filter((sn) => !succeededSet.has(sn)));
     }
-    router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+    router.reload({ only: [...RELOAD_ORDER_PROPS] });
   };
 
   const activeOrderType: ShopeeOrderType = filters.order_type ?? 'all';
@@ -2730,8 +2752,8 @@ export default function TiktokOrdersPage({
               <div className="flex flex-wrap items-center gap-2.5">
                 {(selectedShippableOrders.length > MAX_SHOPEE_BATCH ||
                   selectedPrintableOrders.length > MAX_SHOPEE_BATCH) && (
-                  <span className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-                    Batas API TikTok maks. {MAX_SHOPEE_BATCH} pesanan/batch (50 teratas diproses)
+                  <span className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800">
+                    Diproses otomatis per {MAX_SHOPEE_BATCH} pesanan/batch (semua pesanan terpilih diproses tuntas)
                   </span>
                 )}
 
@@ -2750,10 +2772,7 @@ export default function TiktokOrdersPage({
                   </svg>
                   <span className="tabular-nums">
                     Atur Pengiriman Massal
-                    {selectedShippableOrders.length > 0 &&
-                      ` (${Math.min(selectedShippableOrders.length, MAX_SHOPEE_BATCH)}${
-                        selectedShippableOrders.length > MAX_SHOPEE_BATCH ? `/${MAX_SHOPEE_BATCH}` : ''
-                      })`}
+                    {selectedShippableOrders.length > 0 && ` (${selectedShippableOrders.length})`}
                   </span>
                 </button>
 
@@ -2778,13 +2797,7 @@ export default function TiktokOrdersPage({
                     {printingTarget === 'MASS'
                       ? 'Menyiapkan Resi...'
                       : `Cetak Resi Massal${
-                          selectedPrintableOrders.length > 0
-                            ? ` (${Math.min(selectedPrintableOrders.length, MAX_SHOPEE_BATCH)}${
-                                selectedPrintableOrders.length > MAX_SHOPEE_BATCH
-                                  ? `/${MAX_SHOPEE_BATCH}`
-                                  : ''
-                              })`
-                            : ''
+                          selectedPrintableOrders.length > 0 ? ` (${selectedPrintableOrders.length})` : ''
                         }`}
                   </span>
                 </button>
@@ -3475,7 +3488,7 @@ export default function TiktokOrdersPage({
             updatedOrder.logistics_status !== prevLog ||
             updatedOrder.order_status !== prevStatus
           ) {
-            router.reload({ only: ['orders', 'tabCounts'] });
+            router.reload({ only: [...RELOAD_ORDER_PROPS] });
           }
         }}
         autoLoadTracking={drawerAutoTrack}

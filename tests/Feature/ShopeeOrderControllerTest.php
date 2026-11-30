@@ -1305,4 +1305,74 @@ class ShopeeOrderControllerTest extends TestCase
         $waybillRes->assertHeader('X-Shopee-Ready-Order-Sns', implode(',', $sns));
         $this->assertGreaterThanOrEqual(2, $createCalls);
     }
+
+    public function test_index_returns_all_matching_orders_beyond_200_for_select_all_on_shopee_and_tiktok(): void
+    {
+        $now = now('Asia/Jakarta');
+        $shopeeRows = [];
+        $tiktokRows = [];
+
+        $tiktokAccount = \App\Models\TiktokAccount::create([
+            'account_name'      => 'RecordShoesOfficial',
+            'app_key'           => 'tt_key',
+            'app_secret'        => 'tt_sec',
+            'shop_id'           => 'tt_shop_1',
+            'shop_cipher'       => 'tt_cipher',
+            'access_token'      => 'tt_tok',
+            'refresh_token'     => 'tt_ref',
+            'token_expires_at'  => now()->addDay(),
+            'connection_status' => 'connected',
+            'status'            => 'active',
+        ]);
+
+        for ($i = 1; $i <= 210; $i++) {
+            $shopeeRows[] = [
+                'shopee_account_id' => $this->account->id,
+                'order_sn'          => sprintf('SHBULK%04d', $i),
+                'order_status'      => 'READY_TO_SHIP',
+                'shipping_carrier'  => 'SPX Hemat',
+                'order_created_at'  => $now->copy()->subMinutes($i),
+                'ship_by_date'      => $now->copy()->addHours(24),
+                'created_at'        => $now,
+                'updated_at'        => $now,
+            ];
+            $tiktokRows[] = [
+                'tiktok_account_id' => $tiktokAccount->id,
+                'order_sn'          => sprintf('TTBULK%04d', $i),
+                'order_status'      => 'AWAITING_SHIPMENT',
+                'shipping_carrier'  => 'J&T Express',
+                'order_created_at'  => $now->copy()->subMinutes($i),
+                'ship_by_date'      => $now->copy()->addHours(24),
+                'created_at'        => $now,
+                'updated_at'        => $now,
+            ];
+        }
+
+        ShopeeOrder::insert($shopeeRows);
+        \App\Models\TiktokOrder::insert($tiktokRows);
+
+        $this->actingAs($this->superAdmin)
+            ->get('/shopee-orders?tab=to_ship&sub_tab=unprocessed')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Shopee/Orders', false)
+                ->where('orders.total', 210)
+                ->has('orders.data', 20)
+                ->has('allMatchingOrderSns', 210)
+                ->has('allMatchingOrders', 210)
+                ->where('allMatchingOrders.209.shipping_carrier', 'SPX Hemat')
+            );
+
+        $this->actingAs($this->superAdmin)
+            ->get('/tiktok-orders?tab=to_ship&sub_tab=unprocessed')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Tiktok/Orders', false)
+                ->where('orders.total', 210)
+                ->has('orders.data', 20)
+                ->has('allMatchingOrderSns', 210)
+                ->has('allMatchingOrders', 210)
+                ->where('allMatchingOrders.209.shipping_carrier', 'J&T Express')
+            );
+    }
 }

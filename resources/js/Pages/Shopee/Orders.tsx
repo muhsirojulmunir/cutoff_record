@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Head, Link, router, usePage } from '@inertiajs/react';
+import { PDFDocument } from 'pdf-lib';
 import AppLayout from '../../Layouts/AppLayout';
 import DualCalendarRangePicker, { formatDateIndo } from '../../Components/DualCalendarRangePicker';
 import ShipOrderModal from '../../Components/Shopee/ShipOrderModal';
@@ -46,6 +47,15 @@ import {
 } from '../../Types/shopeeOrder';
 
 const MAX_SHOPEE_BATCH = 50;
+const RELOAD_ORDER_PROPS = [
+  'orders',
+  'tabCounts',
+  'orderTypeCounts',
+  'account',
+  'carriers',
+  'allMatchingOrderSns',
+  'allMatchingOrders',
+] as const;
 const URGENT_DEADLINE_MS = 6 * 60 * 60 * 1000;
 const LIVE_AUTO_SYNC_INTERVAL_SEC = 5;
 const INITIAL_AUTO_SYNC_STALE_MS = 4_000;
@@ -670,7 +680,7 @@ export default function ShopeeOrdersPage({
 
   const reloadAfterSync = useCallback(() => {
     router.reload({
-      only: ['orders', 'tabCounts', 'orderTypeCounts', 'account', 'carriers'],
+      only: [...RELOAD_ORDER_PROPS],
     });
   }, []);
 
@@ -1083,15 +1093,13 @@ export default function ShopeeOrdersPage({
     }
   };
 
-  // Selection computed sets across all pages
+  // Selection computed sets across all pages (deduplicated + always include visible rows)
   const allAvailableSns = useMemo(() => {
-    if (allMatchingOrderSns && allMatchingOrderSns.length > 0) {
-      return allMatchingOrderSns;
-    }
-    return orders.data.map((o) => o.order_sn);
+    const merged = [...(allMatchingOrderSns ?? []), ...orders.data.map((o) => o.order_sn)];
+    return Array.from(new Set(merged));
   }, [allMatchingOrderSns, orders.data]);
 
-  const totalMatchingCount = orders.total ?? allAvailableSns.length;
+  const totalMatchingCount = Math.max(orders.total ?? 0, allAvailableSns.length);
 
   const orderMap = useMemo(() => {
     const map = new Map<string, ShopeeOrderRecord>();
@@ -1169,8 +1177,10 @@ export default function ShopeeOrdersPage({
   );
 
   const totalSelectedCount = selectedOrderSns.length;
-  const isAllSelected = allAvailableSns.length > 0 && totalSelectedCount >= allAvailableSns.length;
-  const isSomeSelected = totalSelectedCount > 0 && !isAllSelected;
+  const isAllSelected =
+    allAvailableSns.length > 0 && allAvailableSns.every((sn) => selectedSet.has(sn));
+  const isSomeSelected =
+    allAvailableSns.some((sn) => selectedSet.has(sn)) && !isAllSelected;
 
   useEffect(() => {
     if (masterCheckboxRef.current) {
@@ -1224,28 +1234,132 @@ export default function ShopeeOrdersPage({
         return { ok: false, error: msg };
       }
 
-      const capped = eligible.slice(0, MAX_SHOPEE_BATCH);
       const skippedIneligible = targetOrders.length - eligible.length;
-      const truncatedCount = Math.max(0, eligible.length - MAX_SHOPEE_BATCH);
 
       const warnings: string[] = [];
       if (skippedIneligible > 0) {
         warnings.push(`${skippedIneligible} pesanan dilewati karena belum diproses atau dibatalkan.`);
-      }
-      if (truncatedCount > 0) {
-        warnings.push(
-          `Shopee membatasi maksimal ${MAX_SHOPEE_BATCH} pesanan per PDF massal; ${truncatedCount} pesanan sisanya tidak disertakan pada batch ini.`
-        );
       }
 
       waybillAbortRef.current?.abort();
       const controller = new AbortController();
       waybillAbortRef.current = controller;
 
-      const marker = isMass ? 'MASS' : capped[0].order_sn;
+      const marker = isMass ? 'MASS' : eligible[0].order_sn;
       setPrintingTarget(marker);
 
+      const parseHeaderWarnings = (rawWarningsHeader: string | null) => {
+        if (!rawWarningsHeader) return;
+        try {
+          const binStr = atob(rawWarningsHeader);
+          const bytes = Uint8Array.from(binStr, (ch) => ch.charCodeAt(0));
+          const parsedWarnings = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+          if (Array.isArray(parsedWarnings)) {
+            for (const w of parsedWarnings) {
+              if (typeof w === 'string' && w.trim() !== '' && !warnings.includes(w)) {
+                warnings.push(w);
+              }
+            }
+          }
+        } catch {
+          // Abaikan jika header warning gagal didekode
+        }
+      };
+
       try {
+        if (isMass && eligible.length > MAX_SHOPEE_BATCH) {
+          const mergedPdf = await PDFDocument.create();
+          const allReadyOrderSns: string[] = [];
+          const chunks: ShopeeOrderRecord[][] = [];
+          for (let i = 0; i < eligible.length; i += MAX_SHOPEE_BATCH) {
+            chunks.push(eligible.slice(i, i + MAX_SHOPEE_BATCH));
+          }
+
+          for (let idx = 0; idx < chunks.length; idx++) {
+            const batchOrders = chunks[idx];
+            const response = await fetch('/shopee-orders/mass-waybill-a4', {
+              method: 'POST',
+              credentials: 'same-origin',
+              signal: controller.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/pdf, application/json',
+                'X-CSRF-TOKEN': getCsrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+              },
+              body: JSON.stringify({
+                order_sns: batchOrders.map((o) => o.order_sn),
+              }),
+            });
+
+            if (controller.signal.aborted || !isMountedRef.current) {
+              return { ok: false, error: 'Permintaan cetak resi dibatalkan.' };
+            }
+
+            const contentType = response.headers.get('content-type') ?? '';
+            if (!response.ok || !contentType.toLowerCase().includes('application/pdf')) {
+              let errMessage = `Gagal menyiapkan PDF Resi Shopee batch ${idx + 1}/${chunks.length} (HTTP ${response.status}).`;
+              try {
+                const payload = (await response.json()) as { message?: string };
+                if (payload?.message) errMessage = payload.message;
+              } catch {
+                // Non-JSON response
+              }
+              warnings.push(errMessage);
+              continue;
+            }
+
+            const batchBytes = await response.arrayBuffer();
+            if (batchBytes.byteLength === 0) {
+              warnings.push(`Batch ${idx + 1}/${chunks.length} mengembalikan PDF kosong.`);
+              continue;
+            }
+
+            const srcDoc = await PDFDocument.load(batchBytes, { ignoreEncryption: true });
+            const copiedPages = await mergedPdf.copyPages(srcDoc, srcDoc.getPageIndices());
+            copiedPages.forEach((page) => mergedPdf.addPage(page));
+
+            const rawReadySnsHeader = response.headers.get('x-shopee-ready-order-sns');
+            const batchReadySns = rawReadySnsHeader
+              ? rawReadySnsHeader.split(',').map((sn) => sn.trim()).filter(Boolean)
+              : batchOrders.map((o) => o.order_sn);
+            allReadyOrderSns.push(...batchReadySns);
+            parseHeaderWarnings(response.headers.get('x-shopee-waybill-warnings'));
+          }
+
+          if (mergedPdf.getPageCount() === 0) {
+            const errMsg = warnings[0] || 'Gagal menyiapkan PDF Resi Shopee untuk semua batch.';
+            showToast('error', errMsg);
+            return { ok: false, error: errMsg };
+          }
+
+          const mergedBytes = await mergedPdf.save();
+          const mergedBlob = new Blob([new Uint8Array(mergedBytes)], { type: 'application/pdf' });
+          const resolvedCount = allReadyOrderSns.length > 0 ? allReadyOrderSns.length : eligible.length;
+
+          revokeActiveBlobUrl();
+          const blobUrl = URL.createObjectURL(mergedBlob);
+          activeBlobUrlRef.current = blobUrl;
+
+          setWaybillModal({
+            show: true,
+            pdfUrl: blobUrl,
+            title: `Resi Thermal Massal (${resolvedCount} Pesanan)`,
+            filename: `resi-shopee-massal-${resolvedCount}-pesanan-thermal.pdf`,
+            orderCount: resolvedCount,
+            warnings,
+          });
+
+          showToast(
+            'success',
+            `PDF Resi Thermal 100x150mm berhasil disiapkan untuk ${resolvedCount} pesanan (${chunks.length} batch).`
+          );
+
+          router.reload({ only: [...RELOAD_ORDER_PROPS] });
+          return { ok: true, readyOrderSns: allReadyOrderSns, warnings };
+        }
+
+        const capped = eligible;
         const response = isMass
           ? await fetch('/shopee-orders/mass-waybill-a4', {
               method: 'POST',
@@ -1316,23 +1430,7 @@ export default function ShopeeOrdersPage({
               .filter(Boolean)
           : capped.map((o) => o.order_sn);
 
-        const rawWarningsHeader = response.headers.get('x-shopee-waybill-warnings');
-        if (rawWarningsHeader) {
-          try {
-            const binStr = atob(rawWarningsHeader);
-            const bytes = Uint8Array.from(binStr, (ch) => ch.charCodeAt(0));
-            const parsedWarnings = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-            if (Array.isArray(parsedWarnings)) {
-              for (const w of parsedWarnings) {
-                if (typeof w === 'string' && w.trim() !== '' && !warnings.includes(w)) {
-                  warnings.push(w);
-                }
-              }
-            }
-          } catch {
-            // Abaikan jika header warning gagal didekode
-          }
-        }
+        parseHeaderWarnings(response.headers.get('x-shopee-waybill-warnings'));
         if (isMass && resolvedCount < capped.length && warnings.length === 0) {
           warnings.push(
             `Hanya ${resolvedCount} dari ${capped.length} resi yang berhasil disiapkan Shopee. Silakan cetak ulang sisa pesanan beberapa saat lagi.`
@@ -1361,7 +1459,7 @@ export default function ShopeeOrdersPage({
             : `PDF Resi Thermal 100x150mm untuk ${capped[0].order_sn} siap dicetak.`
         );
 
-        router.reload({ only: ['orders', 'tabCounts'] });
+        router.reload({ only: [...RELOAD_ORDER_PROPS] });
         return { ok: true, readyOrderSns, warnings };
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -1437,7 +1535,7 @@ export default function ShopeeOrdersPage({
           setDrawerOrder((cur) => (cur?.order_sn === payload.order.order_sn ? payload.order : cur));
         }
         showToast('success', payload.message || `Detail ${order.order_sn} diperbarui.`);
-        router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+        router.reload({ only: [...RELOAD_ORDER_PROPS] });
       } catch (err: unknown) {
         if (isMountedRef.current) {
           showToast(
@@ -1492,7 +1590,7 @@ export default function ShopeeOrdersPage({
       }
       setCancelTarget(null);
       showToast('success', payload.message);
-      router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+      router.reload({ only: [...RELOAD_ORDER_PROPS] });
     } catch (err: unknown) {
       if (isMountedRef.current) {
         showToast(
@@ -1533,7 +1631,7 @@ export default function ShopeeOrdersPage({
     }
     setShipModal((prev) => ({ ...prev, show: false }));
     showToast('success', result.message || `Pengiriman ${result.order_sn} berhasil diatur. Menyiapkan resi...`);
-    router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+    router.reload({ only: [...RELOAD_ORDER_PROPS] });
 
     const targetOrder: ShopeeOrderRecord = result.order ?? {
       id: 0,
@@ -1582,7 +1680,7 @@ export default function ShopeeOrdersPage({
       const succeededSet = new Set(result.succeeded.map((s) => s.order_sn));
       setSelectedOrderSns((prev) => prev.filter((sn) => !succeededSet.has(sn)));
     }
-    router.reload({ only: ['orders', 'tabCounts', 'orderTypeCounts', 'carriers'] });
+    router.reload({ only: [...RELOAD_ORDER_PROPS] });
   };
 
   const activeOrderType: ShopeeOrderType = filters.order_type ?? 'all';
@@ -2551,8 +2649,8 @@ export default function ShopeeOrdersPage({
               <div className="flex flex-wrap items-center gap-2.5">
                 {(selectedShippableOrders.length > MAX_SHOPEE_BATCH ||
                   selectedPrintableOrders.length > MAX_SHOPEE_BATCH) && (
-                  <span className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-                    Batas API Shopee maks. {MAX_SHOPEE_BATCH} pesanan/batch (50 teratas diproses)
+                  <span className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800">
+                    Diproses otomatis per {MAX_SHOPEE_BATCH} pesanan/batch (semua pesanan terpilih diproses tuntas)
                   </span>
                 )}
 
@@ -2571,10 +2669,7 @@ export default function ShopeeOrdersPage({
                   </svg>
                   <span className="tabular-nums">
                     Atur Pengiriman Massal
-                    {selectedShippableOrders.length > 0 &&
-                      ` (${Math.min(selectedShippableOrders.length, MAX_SHOPEE_BATCH)}${
-                        selectedShippableOrders.length > MAX_SHOPEE_BATCH ? `/${MAX_SHOPEE_BATCH}` : ''
-                      })`}
+                    {selectedShippableOrders.length > 0 && ` (${selectedShippableOrders.length})`}
                   </span>
                 </button>
 
@@ -2599,13 +2694,7 @@ export default function ShopeeOrdersPage({
                     {printingTarget === 'MASS'
                       ? 'Menyiapkan Resi...'
                       : `Cetak Resi Massal${
-                          selectedPrintableOrders.length > 0
-                            ? ` (${Math.min(selectedPrintableOrders.length, MAX_SHOPEE_BATCH)}${
-                                selectedPrintableOrders.length > MAX_SHOPEE_BATCH
-                                  ? `/${MAX_SHOPEE_BATCH}`
-                                  : ''
-                              })`
-                            : ''
+                          selectedPrintableOrders.length > 0 ? ` (${selectedPrintableOrders.length})` : ''
                         }`}
                   </span>
                 </button>
@@ -3312,7 +3401,7 @@ export default function ShopeeOrdersPage({
             updatedOrder.logistics_status !== prevLog ||
             updatedOrder.order_status !== prevStatus
           ) {
-            router.reload({ only: ['orders', 'tabCounts'] });
+            router.reload({ only: [...RELOAD_ORDER_PROPS] });
           }
         }}
         autoLoadTracking={drawerAutoTrack}

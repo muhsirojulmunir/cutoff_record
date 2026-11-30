@@ -316,9 +316,12 @@ export default function ShipOrderModal({
   const [copiedTracking, setCopiedTracking] = useState(false);
 
   // Mass-mode dynamic state
+  const MAX_MASS_SHIP_BATCH = 50;
+  const masterMassCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [pendingMassOrders, setPendingMassOrders] = useState<ShopeeOrderRecord[]>([]);
   const [activeCourier, setActiveCourier] = useState<string>('');
   const [selectedMassSns, setSelectedMassSns] = useState<string[]>([]);
+  const [massBatchProgress, setMassBatchProgress] = useState<{ current: number; total: number } | null>(null);
   const [courierParamsCache, setCourierParamsCache] = useState<
     Record<string, ShopeeShippingParameterResponse | null>
   >({});
@@ -620,27 +623,42 @@ export default function ShipOrderModal({
     return courierGroups[activeCourier] ?? eligibleMassOrders;
   }, [activeCourier, eligibleMassOrders, courierGroups]);
 
-  // Auto-select all displayed orders on active courier change
+  const displayedMassOrdersRef = useRef<ShopeeOrderRecord[]>([]);
+  displayedMassOrdersRef.current = displayedMassOrders;
+
+  // Auto-select SEMUA pesanan di tampilan saat modal dibuka atau pindah grup kurir (tidak terpotong 50)
   useEffect(() => {
-    if (mode !== 'mass') return;
-    setSelectedMassSns(displayedMassOrders.slice(0, 50).map((o) => o.order_sn));
-  }, [mode, activeCourier, displayedMassOrders]);
+    if (!show || mode !== 'mass') return;
+    setSelectedMassSns(displayedMassOrdersRef.current.map((o) => o.order_sn));
+  }, [show, mode, activeCourier, courierKeys.length]);
+
+  const selectedMassSet = useMemo(() => new Set(selectedMassSns), [selectedMassSns]);
 
   const targetOrdersToShip = useMemo(
-    () => displayedMassOrders.filter((o) => selectedMassSns.includes(o.order_sn)).slice(0, 50),
-    [displayedMassOrders, selectedMassSns]
+    () => displayedMassOrders.filter((o) => selectedMassSet.has(o.order_sn)),
+    [displayedMassOrders, selectedMassSet]
   );
 
   const isAllVisibleSelected =
     displayedMassOrders.length > 0 &&
-    displayedMassOrders.slice(0, 50).every((o) => selectedMassSns.includes(o.order_sn));
+    displayedMassOrders.every((o) => selectedMassSet.has(o.order_sn));
+
+  const isSomeVisibleSelected =
+    displayedMassOrders.some((o) => selectedMassSet.has(o.order_sn)) && !isAllVisibleSelected;
+
+  useEffect(() => {
+    if (masterMassCheckboxRef.current) {
+      masterMassCheckboxRef.current.indeterminate = isSomeVisibleSelected;
+    }
+  }, [isSomeVisibleSelected]);
 
   const toggleSelectAllVisible = () => {
+    if (displayedMassOrders.length === 0) return;
+    const visibleSns = displayedMassOrders.map((o) => o.order_sn);
     if (isAllVisibleSelected) {
-      const visibleSns = new Set(displayedMassOrders.map((o) => o.order_sn));
-      setSelectedMassSns((prev) => prev.filter((sn) => !visibleSns.has(sn)));
+      const visibleSet = new Set(visibleSns);
+      setSelectedMassSns((prev) => prev.filter((sn) => !visibleSet.has(sn)));
     } else {
-      const visibleSns = displayedMassOrders.slice(0, 50).map((o) => o.order_sn);
       setSelectedMassSns((prev) => Array.from(new Set([...prev, ...visibleSns])));
     }
   };
@@ -1088,34 +1106,82 @@ export default function ShipOrderModal({
     setShipSuccessNotice(null);
     setMassExecutingMethod(method);
 
-    const payload: Record<string, unknown> = {
-      order_sns: effectiveTargets.map((o) => o.order_sn),
-      preferred_method: method,
-    };
-
-    if (method === 'pickup') {
-      if (massAddressId !== null) payload.address_id = massAddressId;
-      if (massPickupTimeId) payload.pickup_time_id = massPickupTimeId;
-    } else if (method === 'dropoff') {
-      if (massBranchId !== null) payload.branch_id = massBranchId;
-      if (massSenderName.trim()) payload.sender_real_name = massSenderName.trim();
+    // Pecah otomatis ke batch berisi maks. 50 pesanan agar seluruh pesanan terpilih tetap terproses tuntas
+    const chunks: ShopeeOrderRecord[][] = [];
+    for (let i = 0; i < effectiveTargets.length; i += MAX_MASS_SHIP_BATCH) {
+      chunks.push(effectiveTargets.slice(i, i + MAX_MASS_SHIP_BATCH));
     }
 
-    const result = await submitJsonPost<ShopeeMassShipResult>(
-      `${baseRoute}/mass-ship`,
-      payload,
-      `Gagal mengatur pengiriman massal (${method})`,
-      'Gagal menghubungi server saat proses pengiriman massal.'
-    );
+    const allSucceeded: ShopeeMassShipResult['succeeded'] = [];
+    const allFailed: ShopeeMassShipResult['failed'] = [];
+    let lastStatus: ShopeeMassShipResult['status'] = 'success';
+    let lastMessage = '';
 
+    for (let idx = 0; idx < chunks.length; idx++) {
+      const batchOrders = chunks[idx];
+      if (chunks.length > 1) {
+        setMassBatchProgress({ current: idx + 1, total: chunks.length });
+      } else {
+        setMassBatchProgress(null);
+      }
+
+      const payload: Record<string, unknown> = {
+        order_sns: batchOrders.map((o) => o.order_sn),
+        preferred_method: method,
+      };
+
+      if (method === 'pickup') {
+        if (massAddressId !== null) payload.address_id = massAddressId;
+        if (massPickupTimeId) payload.pickup_time_id = massPickupTimeId;
+      } else if (method === 'dropoff') {
+        if (massBranchId !== null) payload.branch_id = massBranchId;
+        if (massSenderName.trim()) payload.sender_real_name = massSenderName.trim();
+      }
+
+      const result = await submitJsonPost<ShopeeMassShipResult>(
+        `${baseRoute}/mass-ship`,
+        payload,
+        `Gagal mengatur pengiriman massal (${method})${chunks.length > 1 ? ` pada batch ${idx + 1}/${chunks.length}` : ''}`,
+        'Gagal menghubungi server saat proses pengiriman massal.'
+      );
+
+      if (!result || result.isStale()) {
+        break;
+      }
+
+      lastStatus = result.data.status;
+      lastMessage = result.data.message;
+      if (Array.isArray(result.data.succeeded)) {
+        allSucceeded.push(...result.data.succeeded);
+      }
+      if (Array.isArray(result.data.failed)) {
+        allFailed.push(...result.data.failed);
+      }
+    }
+
+    setMassBatchProgress(null);
     setMassExecutingMethod(null);
-    if (!result || result.isStale()) return;
 
-    if (result.data.succeeded && result.data.succeeded.length > 0) {
-      const succeededMap = new Map(result.data.succeeded.map((s) => [s.order_sn, s]));
+    if (allSucceeded.length === 0 && allFailed.length === 0) {
+      return;
+    }
+
+    const combinedResult: ShopeeMassShipResult = {
+      status: allFailed.length === 0 ? 'success' : allSucceeded.length > 0 ? 'warning' : (lastStatus || 'error'),
+      total: effectiveTargets.length,
+      succeeded: allSucceeded,
+      failed: allFailed,
+      message:
+        chunks.length > 1
+          ? `Pengiriman massal selesai (${chunks.length} batch): ${allSucceeded.length} berhasil diatur, ${allFailed.length} gagal.`
+          : lastMessage,
+    };
+
+    if (allSucceeded.length > 0) {
+      const succeededMap = new Map(allSucceeded.map((s) => [s.order_sn, s]));
       const arrangedAtNow = new Date().toISOString();
 
-      // 1. Kumpulkan pesanan yang baru saja berhasil diatur pengirimannya
+      // 1. Kumpulkan semua pesanan yang baru saja berhasil diatur pengirimannya
       const succeededOrdersToPrint: ShopeeOrderRecord[] = effectiveTargets
         .filter((o) => succeededMap.has(o.order_sn))
         .map((o) => {
@@ -1145,11 +1211,11 @@ export default function ShipOrderModal({
       );
 
       // Keep succeeded orders selected
-      const succeededSns = result.data.succeeded.map((s) => s.order_sn);
+      const succeededSns = allSucceeded.map((s) => s.order_sn);
       setSelectedMassSns(succeededSns);
 
-      if (result.data.failed && result.data.failed.length > 0) {
-        setMassResult(result.data);
+      if (allFailed.length > 0) {
+        setMassResult(combinedResult);
       } else {
         setMassResult(null);
       }
@@ -1200,15 +1266,15 @@ export default function ShipOrderModal({
         }
       } else {
         setShipSuccessNotice(
-          `Pengiriman ${result.data.succeeded.length} pesanan berhasil diatur! Nomor resi telah terbit.`
+          `Pengiriman ${allSucceeded.length} pesanan berhasil diatur! Nomor resi telah terbit.`
         );
       }
     } else {
-      setMassResult(result.data);
+      setMassResult(combinedResult);
     }
 
-    onMassShipped?.(result.data);
-    onSuccess?.(result.data);
+    onMassShipped?.(combinedResult);
+    onSuccess?.(combinedResult);
   };
 
   const handlePrintSelectedOrders = async () => {
@@ -1795,6 +1861,7 @@ export default function ShipOrderModal({
                         <tr>
                           <th className="py-2.5 px-3 w-10 text-center">
                             <input
+                              ref={masterMassCheckboxRef}
                               type="checkbox"
                               checked={isAllVisibleSelected}
                               onChange={toggleSelectAllVisible}
@@ -2192,7 +2259,11 @@ export default function ShipOrderModal({
                               {submitting && massExecutingMethod === 'pickup' ? (
                                 <>
                                   <SpinnerIcon className="h-4 w-4" />
-                                  <span>Memproses Pickup...</span>
+                                  <span>
+                                    {massBatchProgress
+                                      ? `Memproses Pickup (Batch ${massBatchProgress.current}/${massBatchProgress.total})...`
+                                      : 'Memproses Pickup...'}
+                                  </span>
                                 </>
                               ) : (
                                 <span>Atur Pickup Massal ({selectedNeedArrange.length})</span>
@@ -2280,7 +2351,11 @@ export default function ShipOrderModal({
                               {submitting && massExecutingMethod === 'dropoff' ? (
                                 <>
                                   <SpinnerIcon className="h-4 w-4" />
-                                  <span>Memproses Drop-off...</span>
+                                  <span>
+                                    {massBatchProgress
+                                      ? `Memproses Drop-off (Batch ${massBatchProgress.current}/${massBatchProgress.total})...`
+                                      : 'Memproses Drop-off...'}
+                                  </span>
                                 </>
                               ) : (
                                 <span>Atur Antar ke Counter Massal ({selectedNeedArrange.length})</span>

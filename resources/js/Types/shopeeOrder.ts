@@ -311,7 +311,7 @@ export interface ShopeeMassShipFailedItem {
  * Hasil eksekusi pengiriman massal (mass ship).
  */
 export interface ShopeeMassShipResult {
-  status?: 'success' | 'error';
+  status?: 'success' | 'warning' | 'error';
   total: number;
   succeeded: ShopeeMassShipSuccessItem[];
   failed: ShopeeMassShipFailedItem[];
