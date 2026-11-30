@@ -87,9 +87,22 @@ class TiktokSyncService
         $refreshExpireIn = (int) ($tokenData['refresh_token_expire_in'] ?? 31536000);
         $sellerName   = $tokenData['seller_name'] ?? null;
 
+        $rawScopes     = $tokenData['granted_scopes'] ?? $tokenData['scope'] ?? [];
+        $grantedScopes = is_array($rawScopes)
+            ? array_values(array_filter(array_map('strval', $rawScopes)))
+            : (is_string($rawScopes) ? array_values(array_filter(array_map('trim', explode(',', $rawScopes)))) : []);
+
+        Log::info('TikTok OAuth token exchanged', [
+            'account_id'     => $account->id,
+            'seller_name'    => $sellerName,
+            'granted_scopes' => $grantedScopes,
+        ]);
+
         if (! $accessToken) {
             throw new RuntimeException('Tidak ada access_token dalam respon TikTok.');
         }
+
+        $missingReturnScope = ! empty($grantedScopes) && ! in_array('seller.return_refund.basic', $grantedScopes, true);
 
         $updateData = [
             'access_token'       => $accessToken,
@@ -97,7 +110,12 @@ class TiktokSyncService
             'token_expires_at'   => now()->addSeconds($expireIn),
             'refresh_expires_at' => now()->addSeconds($refreshExpireIn),
             'connection_status'  => 'connected',
-            'last_sync_error'    => null,
+            'last_sync_status'   => $missingReturnScope ? 'warning' : null,
+            'last_sync_error'    => $missingReturnScope
+                ? "Toko terhubung, tetapi token baru belum mendapatkan scope 'seller.return_refund.basic'. Scope yang diberikan TikTok saat ini: "
+                    . implode(', ', $grantedScopes)
+                    . '. Silakan Putuskan/Batalkan otorisasi aplikasi di TikTok Seller Center > Aplikasi & Layanan > Aplikasi Saya terlebih dahulu, lalu klik Hubungkan Ulang Toko TikTok menggunakan akun Pemilik Toko.'
+                : null,
         ];
 
         if (! empty($sellerName)) {

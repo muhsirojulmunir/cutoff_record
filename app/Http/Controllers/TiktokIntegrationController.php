@@ -79,7 +79,7 @@ class TiktokIntegrationController extends Controller
     {
         Gate::authorize('user.view');
 
-        $account = TiktokAccount::firstOrFail();
+        $account = $this->resolveActiveAccount();
         $redirectUrl = url('/marketplace/tiktok/callback');
 
         try {
@@ -101,11 +101,14 @@ class TiktokIntegrationController extends Controller
             return redirect('/marketplace/tiktok')->with('error', 'Otorisasi TikTok Shop dibatalkan atau tidak menerima kode otorisasi.');
         }
 
-        $account = TiktokAccount::firstOrFail();
+        $account = $this->resolveActiveAccount();
 
         try {
-            $this->syncService->exchangeCode($account, $code);
-            $shopName = $account->account_name ?: 'Toko TikTok';
+            $updatedAccount = $this->syncService->exchangeCode($account, $code);
+            if ($updatedAccount->last_sync_status === 'warning' && ! empty($updatedAccount->last_sync_error)) {
+                return redirect('/marketplace/tiktok')->with('error', $updatedAccount->last_sync_error);
+            }
+            $shopName = $updatedAccount->account_name ?: 'Toko TikTok';
             return redirect('/marketplace/tiktok')->with('success', "Toko TikTok ({$shopName}) berhasil dihubungkan!");
         } catch (\Exception $e) {
             return redirect('/marketplace/tiktok')->with('error', $e->getMessage());
@@ -132,15 +135,24 @@ class TiktokIntegrationController extends Controller
             $code = $queryParams['code'] ?? $queryParams['auth_code'] ?? $input;
         }
 
-        $account = TiktokAccount::firstOrFail();
+        $account = $this->resolveActiveAccount();
 
         try {
-            $this->syncService->exchangeCode($account, $code);
-            $shopName = $account->account_name ?: 'Toko TikTok';
+            $updatedAccount = $this->syncService->exchangeCode($account, $code);
+            if ($updatedAccount->last_sync_status === 'warning' && ! empty($updatedAccount->last_sync_error)) {
+                return back()->with('error', $updatedAccount->last_sync_error);
+            }
+            $shopName = $updatedAccount->account_name ?: 'Toko TikTok';
             return back()->with('success', "Toko TikTok ({$shopName}) berhasil dihubungkan!");
         } catch (\Exception $e) {
             return back()->with('error', 'Gagal menukar kode otorisasi: ' . $e->getMessage());
         }
+    }
+
+    private function resolveActiveAccount(): TiktokAccount
+    {
+        return TiktokAccount::where('status', 'active')->orderBy('id')->first()
+            ?? TiktokAccount::firstOrFail();
     }
 
     /**
@@ -150,7 +162,7 @@ class TiktokIntegrationController extends Controller
     {
         Gate::authorize('user.view');
 
-        $account = TiktokAccount::firstOrFail();
+        $account = $this->resolveActiveAccount();
         $res = $this->syncService->testConnection($account);
 
         if ($res['success']) {
@@ -188,7 +200,7 @@ class TiktokIntegrationController extends Controller
             \Illuminate\Support\Facades\Log::warning('TikTok syncNow auto-migrate notice: ' . $e->getMessage());
         }
 
-        $account = TiktokAccount::firstOrFail();
+        $account = $this->resolveActiveAccount();
 
         if (empty($account->app_key) || empty($account->access_token)) {
             return back()->with('error', 'Akun TikTok Shop belum terhubung. Harap lengkapi kredensial dan hubungkan toko terlebih dahulu.');
@@ -224,7 +236,7 @@ class TiktokIntegrationController extends Controller
 
         @set_time_limit(300);
 
-        $account = TiktokAccount::firstOrFail();
+        $account = $this->resolveActiveAccount();
 
         if (empty($account->app_key) || empty($account->access_token)) {
             return back()->with('error', 'Akun TikTok Shop belum terhubung. Harap lengkapi kredensial dan hubungkan toko terlebih dahulu.');

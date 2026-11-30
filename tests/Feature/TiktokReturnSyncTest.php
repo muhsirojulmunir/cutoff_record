@@ -243,4 +243,36 @@ class TiktokReturnSyncTest extends TestCase
             $this->assertStringContainsString('seller.return_refund.basic', (string) $this->account->fresh()->last_sync_error);
         }
     }
+
+    public function test_exchange_code_flags_warning_when_granted_scopes_lack_return_refund_basic(): void
+    {
+        Http::fake([
+            '*/api/v2/token/get*' => Http::response([
+                'code'    => 0,
+                'message' => 'success',
+                'data'    => [
+                    'access_token'             => 'new_token_without_return',
+                    'refresh_token'            => 'new_refresh',
+                    'access_token_expire_in'   => 86400,
+                    'refresh_token_expire_in'  => 31536000,
+                    'seller_name'              => 'RecordShoesOfficial',
+                    'granted_scopes'           => ['seller.order.info', 'seller.product.basic'],
+                ],
+            ], 200),
+            '*/authorization/202309/shops*' => Http::response([
+                'code' => 0,
+                'data' => [
+                    'shops' => [
+                        ['id' => '7494083438199277309', 'cipher' => 'TTP_test_cipher', 'name' => 'RecordShoesOfficial'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $updated = app(TiktokSyncService::class)->exchangeCode($this->account, 'auth_code_123');
+
+        $this->assertSame('warning', $updated->last_sync_status);
+        $this->assertStringContainsString('seller.return_refund.basic', (string) $updated->last_sync_error);
+        $this->assertStringContainsString('seller.order.info', (string) $updated->last_sync_error);
+    }
 }
