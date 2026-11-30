@@ -504,6 +504,99 @@ class CutOffOrder extends Model
         return $next;
     }
 
+    /**
+     * Hitung penjualan real per SKU (lowercase) dari tabel cut_off_orders berdasarkan channel & rentang tanggal.
+     * Digunakan oleh Stok Produk Shopee ('SH') dan Stok Produk TikTok ('TT') agar selalu konsisten dan auto-invalidate saat pesanan berubah.
+     *
+     * @return array{by_sku_lower: array<string, int>, total_sold: int, total_skus: int}
+     */
+    public static function computeChannelPeriodSales(
+        string $channelPrefix,
+        ?string $dateFrom = null,
+        ?string $dateTo = null
+    ): array {
+        $channelPrefix = strtoupper(trim($channelPrefix));
+        $cacheVer = self::getCacheVersion();
+        $cacheKey = 'channel_period_sales_v1_' . md5("{$channelPrefix}|{$cacheVer}|{$dateFrom}|{$dateTo}");
+
+        $compute = static function () use ($channelPrefix, $dateFrom, $dateTo): array {
+            $invalidSkus = [
+                '0' => true, '' => true, '-' => true, '--' => true, '---' => true,
+                '@' => true, '.' => true, 'null' => true, 'undefined' => true,
+                'none' => true, 'n/a' => true, 'na' => true, 'tanpa sku' => true,
+            ];
+
+            $query = \Illuminate\Support\Facades\DB::table('cut_off_orders')
+                ->whereNull('deleted_at')
+                ->where(function ($q) use ($channelPrefix) {
+                    $q->where('channel', $channelPrefix)
+                      ->orWhere('channel', 'like', $channelPrefix . '%');
+                })
+                ->where(function ($q) {
+                    $q->whereNull('order_status')
+                      ->orWhere(function ($sub) {
+                          $sub->where('order_status', 'not like', '%Batal%')
+                              ->where('order_status', 'not like', '%Cancel%')
+                              ->where('order_status', 'not like', '%Belum Bayar%')
+                              ->where('order_status', 'not like', '%Tertahan%')
+                              ->where('order_status', 'not like', '%RJ%')
+                              ->where('order_status', 'not like', '%Retur%');
+                      });
+                })
+                ->whereNotNull('sku_utama')
+                ->where('sku_utama', '!=', '');
+
+            if (! empty($dateFrom)) {
+                $query->where('order_date', '>=', $dateFrom . ' 00:00:00');
+            }
+            if (! empty($dateTo)) {
+                $query->where('order_date', '<=', $dateTo . ' 23:59:59');
+            }
+
+            $rows = $query
+                ->select('sku_utama', \Illuminate\Support\Facades\DB::raw('COALESCE(SUM(qty), 0) as total_qty'))
+                ->groupBy('sku_utama')
+                ->get();
+
+            $bySkuLower = [];
+            $totalSold  = 0;
+            $distinctValid = [];
+
+            foreach ($rows as $row) {
+                $trimmed = trim((string) $row->sku_utama);
+                $lower   = strtolower($trimmed);
+                if (isset($invalidSkus[$lower])) {
+                    continue;
+                }
+
+                $qty = max(0, (int) $row->total_qty);
+                if ($qty <= 0) {
+                    continue;
+                }
+
+                $bySkuLower[$lower] = ($bySkuLower[$lower] ?? 0) + $qty;
+                $totalSold += $qty;
+                $distinctValid[$lower] = true;
+            }
+
+            return [
+                'by_sku_lower' => $bySkuLower,
+                'total_sold'   => $totalSold,
+                'total_skus'   => count($distinctValid),
+            ];
+        };
+
+        if (app()->runningUnitTests()) {
+            return $compute();
+        }
+
+        try {
+            return \Illuminate\Support\Facades\Cache::store('file')->remember($cacheKey, 60, $compute);
+        } catch (\Throwable) {
+            return $compute();
+        }
+    }
+
     private static bool $perfIndexesChecked = false;
 
     /**

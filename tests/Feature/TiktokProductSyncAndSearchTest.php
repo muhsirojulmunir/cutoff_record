@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CutOffOrder;
 use App\Models\Role;
 use App\Models\TiktokAccount;
 use App\Models\TiktokProduct;
@@ -12,6 +13,7 @@ use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class TiktokProductSyncAndSearchTest extends TestCase
@@ -240,5 +242,192 @@ class TiktokProductSyncAndSearchTest extends TestCase
         $respMulti->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.sku', 'RECORD-BLANCO-H-39_01246239');
+    }
+
+    public function test_tiktok_products_real_sales_sorting_filtering_and_auto_update(): void
+    {
+        $account = TiktokAccount::create([
+            'account_name'      => 'RecordShoesOfficial',
+            'status'            => 'active',
+            'connection_status' => 'connected',
+        ]);
+
+        // Kolom sales di DB sengaja diset 0 semua untuk membuktikan hitungan real langsung dari cut_off_orders channel TT
+        TiktokProduct::create([
+            'tiktok_account_id' => $account->id,
+            'item_id'           => 'ITEM-1',
+            'model_id'          => 'MOD-1',
+            'item_name'         => 'RECORD BLANCO',
+            'model_name'        => 'Hitam, 39',
+            'sku'               => 'RECORD-BLANCO-H-39_01246239',
+            'stock'             => 20,
+            'sales'             => 0,
+            'item_status'       => 'ACTIVATE',
+            'has_model'         => true,
+        ]);
+
+        TiktokProduct::create([
+            'tiktok_account_id' => $account->id,
+            'item_id'           => 'ITEM-2',
+            'model_id'          => 'MOD-2',
+            'item_name'         => 'RECORD ALPHA',
+            'model_name'        => 'Hitam, 40',
+            'sku'               => 'RECORD-ALPHA-H-40_01200040',
+            'stock'             => 15,
+            'sales'             => 0,
+            'item_status'       => 'ACTIVATE',
+            'has_model'         => true,
+        ]);
+
+        TiktokProduct::create([
+            'tiktok_account_id' => $account->id,
+            'item_id'           => 'ITEM-3',
+            'model_id'          => 'MOD-3',
+            'item_name'         => 'RECORD ZERO',
+            'model_name'        => 'Hitam, 41',
+            'sku'               => 'RECORD-ZERO-H-41_01299941',
+            'stock'             => 10,
+            'sales'             => 99, // angka basi dari DB harus diabaikan jika tidak ada order real TT
+            'item_status'       => 'ACTIVATE',
+            'has_model'         => true,
+        ]);
+
+        // Order TT valid (total BLANCO=5, ALPHA=2) + order Batal & Shopee SH yang harus diabaikan
+        $today = now()->toDateString();
+        $yesterday = now()->subDay()->toDateString();
+
+        CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => 'TT-ORD-1',
+            'order_date'   => $yesterday . ' 10:00:00',
+            'sku_utama'    => 'RECORD-BLANCO-H-39_01246239',
+            'qty'          => 5,
+            'order_status' => 'Selesai',
+        ]);
+
+        CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => 'TT-ORD-2',
+            'order_date'   => $today . ' 11:00:00',
+            'sku_utama'    => 'RECORD-ALPHA-H-40_01200040',
+            'qty'          => 2,
+            'order_status' => 'Dikirim',
+        ]);
+
+        CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => 'TT-ORD-BATAL',
+            'order_date'   => $today . ' 12:00:00',
+            'sku_utama'    => 'RECORD-ZERO-H-41_01299941',
+            'qty'          => 10,
+            'order_status' => 'Batal',
+        ]);
+
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-ORD-1',
+            'order_date'   => $today . ' 12:00:00',
+            'sku_utama'    => 'RECORD-ZERO-H-41_01299941',
+            'qty'          => 15,
+            'order_status' => 'Selesai',
+        ]);
+
+        // 1. Sort penjualan terbanyak + filter has_sales (date_from=yesterday agar BLANCO & ALPHA keduanya masuk)
+        $this->actingAs($this->superAdmin)
+            ->get('/tiktok-products?stock_status=has_sales&sort=sales_desc&date_from=' . $yesterday . '&date_to=' . $today)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Tiktok/Products')
+                ->where('summary.has_sales_count', 2)
+                ->where('summary.total_sales', 7)
+                ->where('summary.total_period_sales', 7)
+                ->where('summary.period_sales_count', 2)
+                ->has('products.data', 2)
+                ->where('products.data.0.sku', 'RECORD-BLANCO-H-39_01246239')
+                ->where('products.data.0.sales', 5)
+                ->where('products.data.1.sku', 'RECORD-ALPHA-H-40_01200040')
+                ->where('products.data.1.sales', 2)
+            );
+
+        // 2. Filter belum pernah terjual (no_sales) -> hanya RECORD ZERO (dalam range yesterday..today)
+        $this->actingAs($this->superAdmin)
+            ->get('/tiktok-products?stock_status=no_sales&date_from=' . $yesterday . '&date_to=' . $today)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('products.data', 1)
+                ->where('products.data.0.sku', 'RECORD-ZERO-H-41_01299941')
+            );
+
+        // 3. Auto-update saat ada pesanan TT baru masuk (tanpa sync produk ulang)
+        CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => 'TT-ORD-3',
+            'order_date'   => $today . ' 09:00:00',
+            'sku_utama'    => 'RECORD-ALPHA-H-40_01200040',
+            'qty'          => 8,
+            'order_status' => 'Pesanan Baru',
+        ]);
+
+        // Sekarang dalam range yesterday..today: ALPHA = 10 > BLANCO = 5
+        $this->actingAs($this->superAdmin)
+            ->get('/tiktok-products?stock_status=has_sales&sort=sales_desc&date_from=' . $yesterday . '&date_to=' . $today)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('summary.total_sales', 15)
+                ->where('products.data.0.sku', 'RECORD-ALPHA-H-40_01200040')
+                ->where('products.data.0.sales', 10)
+                ->where('products.data.1.sku', 'RECORD-BLANCO-H-39_01246239')
+                ->where('products.data.1.sales', 5)
+            );
+
+        // 4. Filter rentang tanggal hari ini saja -> hanya ALPHA (qty=10 dari TT-ORD-2 & TT-ORD-3)
+        $this->actingAs($this->superAdmin)
+            ->get('/tiktok-products?stock_status=has_sales&sort=sales_desc&date_from=' . $today . '&date_to=' . $today)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('summary.total_period_sales', 10)
+                ->where('summary.period_sales_count', 1)
+                ->has('products.data', 1)
+                ->where('products.data.0.sku', 'RECORD-ALPHA-H-40_01200040')
+                ->where('products.data.0.sales', 10)
+            );
+    }
+
+    public function test_tiktok_product_sync_refreshes_sales_column_from_cut_off_orders(): void
+    {
+        $account = TiktokAccount::create([
+            'account_name'      => 'RecordShoesOfficial',
+            'status'            => 'active',
+            'connection_status' => 'connected',
+        ]);
+
+        $product = TiktokProduct::create([
+            'tiktok_account_id' => $account->id,
+            'item_id'           => 'ITEM-SYNC-1',
+            'model_id'          => 'MOD-SYNC-1',
+            'item_name'         => 'RECORD BLANCO',
+            'model_name'        => 'Hitam, 39',
+            'sku'               => 'RECORD-BLANCO-H-39_01246239',
+            'stock'             => 12,
+            'sales'             => 0,
+            'item_status'       => 'ACTIVATE',
+            'has_model'         => true,
+        ]);
+
+        CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => 'TT-SYNC-SALES-1',
+            'order_date'   => '2026-11-28 10:00:00',
+            'sku_utama'    => 'RECORD-BLANCO-H-39_01246239',
+            'qty'          => 6,
+            'order_status' => 'Selesai',
+        ]);
+
+        /** @var TiktokSyncService $service */
+        $service = app(TiktokSyncService::class);
+        $service->syncProductsFromTiktok($account);
+
+        $product->refresh();
+        $this->assertEquals(6, $product->sales);
     }
 }

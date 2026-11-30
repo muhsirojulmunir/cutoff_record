@@ -2154,6 +2154,7 @@ class TiktokSyncService
                 }
             }
 
+            $this->refreshSalesFromCutOffOrders($account->id);
             \App\Http\Controllers\TiktokProductController::clearAuditCache($account->id);
 
             $account->update([
@@ -2190,6 +2191,9 @@ class TiktokSyncService
             $syncedCount = \App\Models\TiktokProduct::where('tiktok_account_id', $account->id)->count();
         }
 
+        $this->refreshSalesFromCutOffOrders($account->id);
+        \App\Http\Controllers\TiktokProductController::clearAuditCache($account->id);
+
         $totalItems = \App\Models\TiktokProduct::where('tiktok_account_id', $account->id)->distinct('item_id')->count('item_id');
         $totalStockSum = (int) \App\Models\TiktokProduct::where('tiktok_account_id', $account->id)->sum('stock');
 
@@ -2206,6 +2210,36 @@ class TiktokSyncService
             'total_stock'    => $totalStockSum,
             'message'        => "Sinkronisasi produk TikTok berhasil! {$syncedCount} SKU tersinkron dari {$totalItems} produk dengan total {$totalStockSum} pcs stok tersedia.",
         ];
+    }
+
+    /**
+     * Sinkronkan kolom `sales` di `tiktok_products` langsung dari data penjualan real `cut_off_orders` channel `TT`.
+     * Dibuat DB-agnostic (tanpa JOIN UPDATE) agar bekerja mulus di MySQL maupun SQLite.
+     */
+    public function refreshSalesFromCutOffOrders(?int $tiktokAccountId = null): int
+    {
+        $periodData = \App\Models\CutOffOrder::computeChannelPeriodSales('TT');
+        $bySkuLower = $periodData['by_sku_lower'] ?? [];
+
+        $query = \App\Models\TiktokProduct::query()
+            ->when($tiktokAccountId !== null, fn ($q) => $q->where('tiktok_account_id', $tiktokAccountId))
+            ->select(['id', 'sku', 'sales']);
+
+        $updatedCount = 0;
+
+        $query->chunkById(500, function ($products) use ($bySkuLower, &$updatedCount) {
+            foreach ($products as $product) {
+                $skuLower = strtolower(trim((string) $product->sku));
+                $targetSales = $skuLower !== '' ? (int) ($bySkuLower[$skuLower] ?? 0) : 0;
+
+                if ((int) $product->sales !== $targetSales) {
+                    \App\Models\TiktokProduct::where('id', $product->id)->update(['sales' => $targetSales]);
+                    $updatedCount++;
+                }
+            }
+        });
+
+        return $updatedCount;
     }
 
     /**

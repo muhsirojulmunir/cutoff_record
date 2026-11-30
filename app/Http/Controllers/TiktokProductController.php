@@ -437,11 +437,23 @@ class TiktokProductController extends Controller
             }
         }
 
-        // 3. Ringkasan Global Statistik
-        $summaryStats = Cache::store('file')->remember(
-            'tiktok_summary_stats_v3_' . ($account ? $account->id : 'all'),
-            60,
-            function () use ($account) {
+        // 3. Ringkasan Global Statistik & Penjualan Real Periode dari cut_off_orders
+        \App\Models\CutOffOrder::ensurePerformanceIndexesOnce();
+
+        $hasCutOffTable = app()->runningUnitTests()
+            ? \Illuminate\Support\Facades\Schema::hasTable('cut_off_orders')
+            : (bool) Cache::store('file')->remember(
+                'tiktok_has_cut_off_table_v1',
+                86400,
+                static fn (): bool => \Illuminate\Support\Facades\Schema::hasTable('cut_off_orders')
+            );
+
+        $periodSalesData  = $hasCutOffTable ? \App\Models\CutOffOrder::computeChannelPeriodSales('TT', $dateFrom, $dateTo) : null;
+        $periodSalesMap   = $periodSalesData['by_sku_lower'] ?? [];
+        $totalPeriodSales = (int) ($periodSalesData['total_sold'] ?? 0);
+        $periodSalesCount = (int) ($periodSalesData['total_skus'] ?? 0);
+
+        $summaryStatsClosure = function () use ($account) {
                 $qStats = TiktokProduct::query();
                 if ($account) {
                     $qStats->where('tiktok_account_id', $account->id);
@@ -466,15 +478,21 @@ class TiktokProductController extends Controller
                     'total_sales'       => (int) ($row?->total_sales ?? 0),
                     'last_synced_at'    => $row?->last_synced_at ? (string) $row->last_synced_at : null,
                 ];
-            }
-        );
+        };
 
+        $summaryStats = app()->runningUnitTests()
+            ? $summaryStatsClosure()
+            : Cache::store('file')->remember(
+                'tiktok_summary_stats_v3_' . ($account ? $account->id : 'all'),
+                60,
+                $summaryStatsClosure
+            );
         $totalSkus      = (int) ($summaryStats['total_skus'] ?? 0);
         $totalStock     = (int) ($summaryStats['total_stock'] ?? 0);
         $inStockSkus    = (int) ($summaryStats['in_stock_skus'] ?? 0);
         $outOfStockSkus = (int) ($summaryStats['out_of_stock_skus'] ?? 0);
-        $hasSalesSkus   = (int) ($summaryStats['has_sales_skus'] ?? 0);
-        $totalSales     = (int) ($summaryStats['total_sales'] ?? 0);
+        $hasSalesSkus   = $periodSalesCount > 0 ? $periodSalesCount : (int) ($summaryStats['has_sales_skus'] ?? 0);
+        $totalSales     = $totalPeriodSales > 0 ? $totalPeriodSales : (int) ($summaryStats['total_sales'] ?? 0);
         $lastSyncedAt   = $summaryStats['last_synced_at'] ?? null;
 
         // 4. Query Paginasi 50 Item
@@ -490,6 +508,33 @@ class TiktokProductController extends Controller
             : array_map(static fn (string $col): string => 'tiktok_products.' . $col, $lightCols);
 
         $query->select($lightSelectCols);
+
+        // Hitung peta ID produk terjual ketika filter/sort membutuhkan penjualan periode
+        $needsPeriodSalesIds = $periodSalesData !== null && (
+            in_array($stockStatus, ['has_sales', 'no_sales'], true)
+            || in_array($sort, ['sales_desc', 'sales_asc'], true)
+        );
+
+        $productSalesById = [];
+        $soldProductIds   = [];
+        if ($needsPeriodSalesIds && ! empty($periodSalesMap)) {
+            $skuRows = TiktokProduct::query()
+                ->where('item_status', 'ACTIVATE')
+                ->when($account, fn ($q) => $q->where('tiktok_account_id', $account->id))
+                ->whereNotNull('sku')
+                ->where('sku', '!=', '')
+                ->select(['id', 'sku'])
+                ->get();
+
+            foreach ($skuRows as $row) {
+                $norm = strtolower(trim((string) $row->sku));
+                if ($norm !== '' && isset($periodSalesMap[$norm]) && $periodSalesMap[$norm] > 0) {
+                    $pid = (int) $row->id;
+                    $productSalesById[$pid] = (int) $periodSalesMap[$norm];
+                    $soldProductIds[] = $pid;
+                }
+            }
+        }
 
         // Apply Search
         if (! empty($search)) {
@@ -508,11 +553,21 @@ class TiktokProductController extends Controller
         } elseif ($stockStatus === 'out_of_stock') {
             $query->where('tiktok_products.stock', '<=', 0);
         } elseif ($stockStatus === 'has_sales') {
-            $query->where('tiktok_products.sales', '>', 0);
+            if ($periodSalesData !== null) {
+                $query->whereIn('tiktok_products.id', ! empty($soldProductIds) ? $soldProductIds : [-1]);
+            } else {
+                $query->where('tiktok_products.sales', '>', 0);
+            }
         } elseif ($stockStatus === 'no_sales') {
-            $query->where(function ($q) {
-                $q->whereNull('tiktok_products.sales')->orWhere('tiktok_products.sales', '<=', 0);
-            });
+            if ($periodSalesData !== null) {
+                if (! empty($soldProductIds)) {
+                    $query->whereNotIn('tiktok_products.id', $soldProductIds);
+                }
+            } else {
+                $query->where(function ($q) {
+                    $q->whereNull('tiktok_products.sales')->orWhere('tiktok_products.sales', '<=', 0);
+                });
+            }
         } elseif ($stockStatus === 'discrepancy') {
             $query->whereIn('tiktok_products.id', ! empty($discrepancyIds) ? $discrepancyIds : [-1]);
         } elseif ($stockStatus === 'matched') {
@@ -530,36 +585,73 @@ class TiktokProductController extends Controller
         // Apply Sorting
         switch ($sort) {
             case 'sales_desc':
-                $query->orderBy('tiktok_products.sales', 'DESC')->orderBy('tiktok_products.stock', 'DESC');
-                break;
             case 'sales_asc':
-                $query->orderBy('tiktok_products.sales', 'ASC')->orderBy('tiktok_products.stock', 'ASC');
+                $dir = $sort === 'sales_asc' ? 'ASC' : 'DESC';
+                if ($periodSalesData !== null) {
+                    if (! empty($productSalesById)) {
+                        $ranked = $productSalesById;
+                        if (count($ranked) > 1500) {
+                            $dir === 'ASC' ? asort($ranked) : arsort($ranked);
+                            $ranked = array_slice($ranked, 0, 1500, true);
+                        }
+                        $cases = [];
+                        foreach ($ranked as $pid => $qty) {
+                            $cases[] = 'WHEN ' . ((int) $pid) . ' THEN ' . ((int) $qty);
+                        }
+                        $caseSql = 'CASE tiktok_products.id ' . implode(' ', $cases) . ' ELSE 0 END';
+                        $query->orderByRaw("{$caseSql} {$dir}")->orderBy('tiktok_products.stock', strtolower($dir));
+                    } else {
+                        $query->orderBy('tiktok_products.stock', strtolower($dir));
+                    }
+                } else {
+                    $query->orderBy('tiktok_products.sales', strtolower($dir))->orderBy('tiktok_products.stock', strtolower($dir));
+                }
                 break;
             case 'stock_asc':
-                $query->orderBy('tiktok_products.stock', 'ASC');
+                $query->orderBy('tiktok_products.stock', 'asc');
+                break;
+            case 'sku_asc':
+                $query->orderBy('tiktok_products.sku', 'asc');
                 break;
             case 'name_asc':
-                $query->orderBy('tiktok_products.item_name', 'ASC');
+                $query->orderBy('tiktok_products.item_name', 'asc');
                 break;
             case 'name_desc':
-                $query->orderBy('tiktok_products.item_name', 'DESC');
+                $query->orderBy('tiktok_products.item_name', 'desc');
                 break;
             case 'price_desc':
-                $query->orderBy('tiktok_products.price', 'DESC');
+                $query->orderBy('tiktok_products.price', 'desc');
                 break;
             case 'price_asc':
-                $query->orderBy('tiktok_products.price', 'ASC');
+                $query->orderBy('tiktok_products.price', 'asc');
                 break;
             case 'stock_desc':
             default:
-                $query->orderBy('tiktok_products.stock', 'DESC')->orderBy('tiktok_products.item_name', 'ASC');
+                $query->orderBy('tiktok_products.stock', 'desc')->orderBy('tiktok_products.item_name', 'asc');
                 break;
         }
 
         $products = $query->paginate(50)->withQueryString();
 
-        // 5. Append Warehouse & Reconciliation metadata
-        $products->getCollection()->transform(function ($p) use ($stockInfoById) {
+        // 5. Append Warehouse, Reconciliation & Real Sales metadata
+        $products->getCollection()->transform(function ($p) use ($stockInfoById, $periodSalesMap, $periodSalesData) {
+            $skuTrimmed = trim((string) ($p->sku ?? ''));
+            $isInvalidSku = empty($skuTrimmed)
+                || in_array(strtolower($skuTrimmed), ['0', '-', '--', '---', '@', '.', 'null', 'undefined', 'none', 'n/a', 'na', 'tanpa sku'], true);
+
+            if ($isInvalidSku) {
+                $p->sales = 0;
+                $p->period_sales = 0;
+            } elseif ($periodSalesData !== null) {
+                $qty = (int) ($periodSalesMap[strtolower($skuTrimmed)] ?? 0);
+                $p->sales = $qty;
+                $p->period_sales = $qty;
+            } else {
+                $qty = (int) ($p->sales ?? 0);
+                $p->sales = $qty;
+                $p->period_sales = $qty;
+            }
+
             if (isset($stockInfoById[$p->id])) {
                 $info = $stockInfoById[$p->id];
                 $p->warehouse_stock      = $info['warehouse_stock'];
@@ -617,8 +709,8 @@ class TiktokProductController extends Controller
                 'out_of_stock_skus'       => $outOfStockSkus,
                 'has_sales_count'         => $hasSalesSkus,
                 'total_sales'             => $totalSales,
-                'total_period_sales'      => $totalSales,
-                'period_sales_count'      => $hasSalesSkus,
+                'total_period_sales'      => $totalPeriodSales,
+                'period_sales_count'      => $periodSalesCount,
                 'critical_oos_count'      => count($criticalOosIds),
                 'campaign_locked_count'   => count($campaignLockedIds),
                 'campaign_unlocked_count' => count($campaignUnlockedIds),
