@@ -208,6 +208,9 @@ Route::middleware('auth')->group(function () {
     Route::delete('/stock-forecast/proposals/{poProposal}', [\App\Http\Controllers\StockForecastController::class, 'destroyProposal'])->name('stock-forecast.proposals.destroy');
     Route::post('/stock-forecast/proposals/{poProposal}/approve', [\App\Http\Controllers\StockForecastController::class, 'approve'])->name('stock-forecast.proposals.approve');
     Route::post('/stock-forecast/proposals/{poProposal}/reject', [\App\Http\Controllers\StockForecastController::class, 'reject'])->name('stock-forecast.proposals.reject');
+
+    // Report (Eksklusif Super Admin)
+    Route::get('/reports/sales-summary', [\App\Http\Controllers\SalesSummaryController::class, 'index'])->name('reports.sales-summary');
 });
 
 // Web Cron Trigger untuk sinkronisasi otomatis Cut Off dari cPanel (via curl / wget)
