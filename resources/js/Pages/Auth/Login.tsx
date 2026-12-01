@@ -22,6 +22,41 @@ export default function Login() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+  const [lockedUsername, setLockedUsername] = useState('');
+
+  // Tangkap sisa detik lockout dari pesan error backend & mulai hitung mundur live
+  useEffect(() => {
+    const match = errors.username?.match(/coba lagi dalam\s+(\d+)\s+detik/i);
+    if (match) {
+      const secs = Math.max(0, parseInt(match[1], 10));
+      setLockoutSeconds(secs);
+      setLockedUsername(data.username.trim().toLowerCase());
+    }
+  }, [errors]);
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+
+    const timer = window.setInterval(() => {
+      setLockoutSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds > 0]);
+
+  const isCurrentUserLocked =
+    lockoutSeconds > 0 && data.username.trim().toLowerCase() === lockedUsername;
+
+  const isFourthAttemptWarning = Boolean(
+    !isCurrentUserLocked && errors.username && /peringatan:/i.test(errors.username)
+  );
+
+  const displayedUsernameError = isCurrentUserLocked
+    ? `Terlalu banyak percobaan login gagal (maksimal 5x). Silakan coba lagi dalam ${lockoutSeconds} detik.`
+    : lockoutSeconds === 0 && errors.username && /coba lagi dalam\s+\d+\s+detik/i.test(errors.username)
+      ? null
+      : errors.username;
 
   useEffect(() => {
     try {
@@ -137,11 +172,13 @@ export default function Login() {
                 onChange={(e) => setData('username', e.target.value)}
                 className={`w-full px-4 py-3 rounded-xl bg-slate-50 border text-slate-900 text-sm placeholder-slate-400
                   focus:outline-none focus:ring-4 focus:ring-blue-900/10 focus:border-[#0B132B] focus:bg-white transition-all duration-150
-                  ${errors.username ? 'border-rose-400 focus:ring-rose-500/15 focus:border-rose-500' : 'border-slate-200 hover:border-slate-300'}`}
+                  ${displayedUsernameError ? (isFourthAttemptWarning ? 'border-amber-400 focus:ring-amber-500/15 focus:border-amber-500' : 'border-rose-400 focus:ring-rose-500/15 focus:border-rose-500') : 'border-slate-200 hover:border-slate-300'}`}
                 placeholder="superadmin"
                 disabled={processing}
               />
-              {errors.username && <FieldError message={errors.username} />}
+              {displayedUsernameError && (
+                <FieldError message={displayedUsernameError} warning={isFourthAttemptWarning} />
+              )}
             </div>
 
             {/* Password */}
@@ -203,7 +240,7 @@ export default function Login() {
             {/* Submit Button (Deep Navy Blue #0B132B) */}
             <button
               type="submit"
-              disabled={processing}
+              disabled={processing || isCurrentUserLocked}
               className="w-full py-3 px-4 rounded-xl bg-[#0B132B] hover:bg-[#15234E] text-white font-semibold text-sm transition-all duration-150 flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-md shadow-black/20 active:scale-[0.99] anim-fade-up anim-d5"
             >
               {processing ? (
@@ -213,6 +250,13 @@ export default function Login() {
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                   </svg>
                   Sedang memproses...
+                </>
+              ) : isCurrentUserLocked ? (
+                <>
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-rose-300">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  Terkunci sementara ({lockoutSeconds} detik)
                 </>
               ) : (
                 <>
@@ -254,13 +298,13 @@ export default function Login() {
   );
 }
 
-function FieldError({ message }: { message: string }) {
+function FieldError({ message, warning = false }: { message: string; warning?: boolean }) {
   return (
-    <p className="text-rose-500 text-xs flex items-center gap-1 font-medium">
-      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 shrink-0">
+    <p className={`${warning ? 'text-amber-600 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg' : 'text-rose-500'} text-xs flex items-start gap-1.5 font-medium leading-relaxed`}>
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 shrink-0 mt-0.5">
         <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
       </svg>
-      {message}
+      <span>{message}</span>
     </p>
   );
 }

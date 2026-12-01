@@ -34,6 +34,15 @@ class SecurityHardeningTest extends TestCase
                 'password' => 'wrong-password-' . $i,
             ]);
             $resp->assertSessionHasErrors('username');
+            $msg = session('errors')->first('username');
+
+            if ($i === 4) {
+                $this->assertStringContainsString('Peringatan: sekali lagi salah akan tidak bisa login', $msg);
+            } elseif ($i === 5) {
+                $this->assertStringContainsString('maksimal 5x', $msg);
+                $this->assertMatchesRegularExpression('/coba lagi dalam \d+ detik/i', $msg);
+            }
+
             $this->assertGuest();
         }
 

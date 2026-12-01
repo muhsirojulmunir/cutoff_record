@@ -58,6 +58,21 @@ class LoginController extends Controller
 
         if (!$attempt) {
             RateLimiter::hit($throttleKey, 60);
+            $attempts = RateLimiter::attempts($throttleKey);
+
+            if ($attempts >= 5) {
+                $seconds = max(1, RateLimiter::availableIn($throttleKey));
+                return back()->withErrors([
+                    'username' => "Terlalu banyak percobaan login gagal (maksimal 5x). Silakan coba lagi dalam {$seconds} detik.",
+                ])->onlyInput('username');
+            }
+
+            if ($attempts === 4) {
+                return back()->withErrors([
+                    'username' => 'Username atau password tidak sesuai. Peringatan: sekali lagi salah akan tidak bisa login selama 60 detik.',
+                ])->onlyInput('username');
+            }
+
             return back()->withErrors([
                 'username' => 'Username atau password yang Anda masukkan tidak sesuai.',
             ])->onlyInput('username');
