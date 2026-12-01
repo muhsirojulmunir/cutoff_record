@@ -120,30 +120,134 @@ class SalesSummaryController extends Controller
             'return_orders'    => (int) ($statusStats?->return_orders ?? 0),
         ];
 
-        $channelBreakdown = (clone $validQuery)
-            ->select(
-                DB::raw("COALESCE(NULLIF(TRIM(channel), ''), 'LAINNYA') as channel"),
-                DB::raw('COUNT(*) as orders'),
-                DB::raw('COALESCE(SUM(qty), 0) as qty'),
-                DB::raw('COALESCE(SUM(est_net_income), 0) as omset'),
-                DB::raw('COALESCE(SUM(marketplace_net_payout), 0) as net_payout')
-            )
-            ->groupBy('channel')
-            ->orderByDesc('omset')
-            ->get()
-            ->map(function ($row) use ($totalOmset) {
-                $omset = (float) $row->omset;
-                return [
-                    'channel'       => (string) $row->channel,
-                    'orders'        => (int) $row->orders,
-                    'qty'           => (int) $row->qty,
-                    'omset'         => $omset,
-                    'net_payout'    => (float) $row->net_payout,
-                    'share_percent' => $totalOmset > 0 ? round(($omset / $totalOmset) * 100, 1) : 0,
+        $hppBySkuLower = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('products')) {
+            $productRows = DB::table('products')
+                ->leftJoin('product_hpps', 'products.id', '=', 'product_hpps.product_id')
+                ->select(
+                    'products.sku',
+                    DB::raw('COALESCE(product_hpps.hpp, products.purchase_price, 0) as unit_hpp')
+                )
+                ->whereNotNull('products.sku')
+                ->where('products.sku', '!=', '')
+                ->get();
+
+            foreach ($productRows as $pr) {
+                $k = strtolower(trim((string) $pr->sku));
+                if ($k !== '') {
+                    $hppBySkuLower[$k] = (float) $pr->unit_hpp;
+                }
+            }
+        }
+
+        $shopeeStore = \Illuminate\Support\Facades\Schema::hasTable('shopee_accounts')
+            ? DB::table('shopee_accounts')->orderBy('id')->value('account_name')
+            : null;
+        $tiktokStore = \Illuminate\Support\Facades\Schema::hasTable('tiktok_accounts')
+            ? DB::table('tiktok_accounts')->orderBy('id')->value('account_name')
+            : null;
+
+        $resolveStoreName = static function (?string $ch) use ($shopeeStore, $tiktokStore): string {
+            $up = strtoupper(trim((string) $ch));
+            if ($up === 'SH' || str_starts_with($up, 'SH')) {
+                return $shopeeStore ? "Shopee — {$shopeeStore}" : 'Shopee (SH)';
+            }
+            if ($up === 'TT' || str_starts_with($up, 'TT')) {
+                return $tiktokStore ? "TikTok Shop — {$tiktokStore}" : 'TikTok Shop (TT)';
+            }
+            return $up !== '' ? $up : 'LAINNYA';
+        };
+
+        $storeBuckets = [];
+        $rawOrders = (clone $baseQuery)
+            ->select(['channel', 'order_number', 'sku_utama', 'qty', 'est_net_income', 'order_status', 'financial_breakdown'])
+            ->cursor();
+
+        foreach ($rawOrders as $row) {
+            $status = (string) ($row->order_status ?? '');
+            if (
+                stripos($status, 'Batal') !== false
+                || stripos($status, 'Cancel') !== false
+                || stripos($status, 'Belum Bayar') !== false
+                || stripos($status, 'Tertahan') !== false
+            ) {
+                continue;
+            }
+
+            $storeName = $resolveStoreName($row->channel);
+            if (! isset($storeBuckets[$storeName])) {
+                $storeBuckets[$storeName] = [
+                    'store_name'       => $storeName,
+                    'invoices'         => [],
+                    'total_quantity'   => 0,
+                    'total_price'      => 0.0,
+                    'total_discount'   => 0.0,
+                    'total_hpp'        => 0.0,
+                    'total_return'     => 0.0,
+                    'total_hpp_return' => 0.0,
+                    'total_fo'         => 0.0,
                 ];
-            })
-            ->values()
-            ->toArray();
+            }
+
+            $qty = max(0, (int) $row->qty);
+            $skuLower = strtolower(trim((string) ($row->sku_utama ?? '')));
+            $unitHpp = $skuLower !== '' ? ($hppBySkuLower[$skuLower] ?? 0.0) : 0.0;
+            $rowHpp = $unitHpp * $qty;
+
+            $fb = is_array($row->financial_breakdown) ? $row->financial_breakdown : [];
+            $rowPrice = ((float) ($fb['subtotal_order'] ?? 0) > 0)
+                ? (float) $fb['subtotal_order']
+                : (float) ($row->est_net_income ?? 0);
+            $rowDiscount = (float) ($fb['voucher_total'] ?? 0);
+
+            $isReturn = stripos($status, 'RJ') !== false || stripos($status, 'Retur') !== false;
+            if ($isReturn) {
+                $storeBuckets[$storeName]['total_return'] += $rowPrice;
+                $storeBuckets[$storeName]['total_hpp_return'] += $rowHpp;
+            } else {
+                $ordNo = trim((string) ($row->order_number ?? ''));
+                if ($ordNo !== '') {
+                    $storeBuckets[$storeName]['invoices'][$ordNo] = true;
+                }
+                $storeBuckets[$storeName]['total_quantity'] += $qty;
+                $storeBuckets[$storeName]['total_price'] += $rowPrice;
+                $storeBuckets[$storeName]['total_discount'] += $rowDiscount;
+                $storeBuckets[$storeName]['total_hpp'] += $rowHpp;
+            }
+        }
+
+        $storeSummary = array_values(array_map(static function (array $b): array {
+            $totalPrice     = round($b['total_price'], 2);
+            $totalDiscount  = round($b['total_discount'], 2);
+            $totalHpp       = round($b['total_hpp'], 2);
+            $totalReturn    = round($b['total_return'], 2);
+            $totalHppReturn = round($b['total_hpp_return'], 2);
+            $totalFo        = round($b['total_fo'], 2);
+            $biayaAdmin     = round(0.07 * max(0.0, $totalPrice - $totalDiscount - $totalReturn), 2);
+            $totalAkhir     = round($totalPrice - $totalDiscount - $totalReturn - $totalFo - $biayaAdmin, 2);
+            $hppAkhir       = round($totalHpp - $totalHppReturn, 2);
+            $selisih        = round($totalAkhir - $hppAkhir, 2);
+            $margin         = $totalAkhir > 0 ? round(($selisih / $totalAkhir) * 100, 2) : 0.0;
+
+            return [
+                'store_name'       => $b['store_name'],
+                'total_invoice'    => count($b['invoices']),
+                'total_quantity'   => (int) $b['total_quantity'],
+                'total_price'      => $totalPrice,
+                'total_discount'   => $totalDiscount,
+                'total_hpp'        => $totalHpp,
+                'total_return'     => $totalReturn,
+                'total_hpp_return' => $totalHppReturn,
+                'total_fo'         => $totalFo,
+                'biaya_admin'      => $biayaAdmin,
+                'total_akhir'      => $totalAkhir,
+                'hpp_akhir'        => $hppAkhir,
+                'selisih'          => $selisih,
+                'margin'           => $margin,
+            ];
+        }, $storeBuckets));
+
+        usort($storeSummary, static fn (array $a, array $b): int => $b['total_akhir'] <=> $a['total_akhir']);
 
         $dailyBreakdown = (clone $validQuery)
             ->select(
@@ -195,26 +299,6 @@ class SalesSummaryController extends Controller
             ->values()
             ->toArray();
 
-        $courierBreakdown = (clone $validQuery)
-            ->select(
-                DB::raw("COALESCE(NULLIF(TRIM(shipping_courier), ''), 'Tanpa Ekspedisi') as courier"),
-                DB::raw('COUNT(*) as orders'),
-                DB::raw('COALESCE(SUM(qty), 0) as qty'),
-                DB::raw('COALESCE(SUM(est_net_income), 0) as omset')
-            )
-            ->groupBy('courier')
-            ->orderByDesc('orders')
-            ->limit(8)
-            ->get()
-            ->map(fn ($row) => [
-                'courier' => (string) $row->courier,
-                'orders'  => (int) $row->orders,
-                'qty'     => (int) $row->qty,
-                'omset'   => (float) $row->omset,
-            ])
-            ->values()
-            ->toArray();
-
         return Inertia::render('Reports/SalesSummary', [
             'filters' => [
                 'date_from' => $dateFrom,
@@ -222,11 +306,10 @@ class SalesSummaryController extends Controller
                 'channel'   => $channel,
                 'search'    => $search,
             ],
-            'summary'          => $summary,
-            'channelBreakdown' => $channelBreakdown,
-            'dailyBreakdown'   => $dailyBreakdown,
-            'topProducts'      => $topProducts,
-            'courierBreakdown' => $courierBreakdown,
+            'summary'        => $summary,
+            'storeSummary'   => $storeSummary,
+            'dailyBreakdown' => $dailyBreakdown,
+            'topProducts'    => $topProducts,
         ]);
     }
 }

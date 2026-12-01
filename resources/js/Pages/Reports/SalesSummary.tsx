@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import AppLayout from '../../Layouts/AppLayout';
 
@@ -20,13 +20,21 @@ interface Summary {
   return_orders: number;
 }
 
-interface ChannelRow {
-  channel: string;
-  orders: number;
-  qty: number;
-  omset: number;
-  net_payout: number;
-  share_percent: number;
+interface StoreSummaryRow {
+  store_name: string;
+  total_invoice: number;
+  total_quantity: number;
+  total_price: number;
+  total_discount: number;
+  total_hpp: number;
+  total_return: number;
+  total_hpp_return: number;
+  total_fo: number;
+  biaya_admin: number;
+  total_akhir: number;
+  hpp_akhir: number;
+  selisih: number;
+  margin: number;
 }
 
 interface DailyRow {
@@ -47,20 +55,12 @@ interface TopProductRow {
   net_payout: number;
 }
 
-interface CourierRow {
-  courier: string;
-  orders: number;
-  qty: number;
-  omset: number;
-}
-
 interface Props {
   filters: Filters;
   summary: Summary;
-  channelBreakdown: ChannelRow[];
+  storeSummary: StoreSummaryRow[];
   dailyBreakdown: DailyRow[];
   topProducts: TopProductRow[];
-  courierBreakdown: CourierRow[];
 }
 
 function formatRupiah(value: number): string {
@@ -75,11 +75,11 @@ function formatNumber(value: number): string {
   return new Intl.NumberFormat('id-ID').format(value || 0);
 }
 
-function formatChannelLabel(code: string): string {
-  const up = code.toUpperCase();
-  if (up === 'SH') return 'Shopee (SH)';
-  if (up === 'TT') return 'TikTok Shop (TT)';
-  return code;
+function formatDecimal(value: number): string {
+  return new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value || 0);
 }
 
 function toLocalDateStr(d: Date): string {
@@ -92,15 +92,151 @@ function toLocalDateStr(d: Date): string {
 export default function SalesSummary({
   filters,
   summary,
-  channelBreakdown,
+  storeSummary,
   dailyBreakdown,
   topProducts,
-  courierBreakdown,
 }: Props) {
   const [dateFrom, setDateFrom] = useState(filters.date_from);
   const [dateTo, setDateTo] = useState(filters.date_to);
   const [channel, setChannel] = useState(filters.channel || 'ALL');
   const [search, setSearch] = useState(filters.search || '');
+
+  // State DataTable Store Summary (sesuai gambar ke-2)
+  const [perPage, setPerPage] = useState<number>(10);
+  const [tableSearch, setTableSearch] = useState<string>('');
+  const [sortKey, setSortKey] = useState<keyof StoreSummaryRow>('store_name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+
+  const filteredStores = useMemo(() => {
+    const kw = tableSearch.trim().toLowerCase();
+    const list = kw
+      ? storeSummary.filter((r) => r.store_name.toLowerCase().includes(kw))
+      : [...storeSummary];
+
+    list.sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      if (typeof av === 'string' && typeof bv === 'string') {
+        return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
+      }
+      return sortDir === 'asc' ? Number(av) - Number(bv) : Number(bv) - Number(av);
+    });
+
+    return list;
+  }, [storeSummary, tableSearch, sortKey, sortDir]);
+
+  const totalEntries = filteredStores.length;
+  const totalPages = Math.max(1, Math.ceil(totalEntries / perPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = totalEntries === 0 ? 0 : (safePage - 1) * perPage;
+  const endIdx = Math.min(startIdx + perPage, totalEntries);
+  const pagedStores = filteredStores.slice(startIdx, endIdx);
+
+  const storeTotals = useMemo(() => {
+    const sum = filteredStores.reduce(
+      (acc, r) => ({
+        total_invoice: acc.total_invoice + r.total_invoice,
+        total_quantity: acc.total_quantity + r.total_quantity,
+        total_price: acc.total_price + r.total_price,
+        total_discount: acc.total_discount + r.total_discount,
+        total_hpp: acc.total_hpp + r.total_hpp,
+        total_return: acc.total_return + r.total_return,
+        total_hpp_return: acc.total_hpp_return + r.total_hpp_return,
+        total_fo: acc.total_fo + r.total_fo,
+        biaya_admin: acc.biaya_admin + r.biaya_admin,
+        total_akhir: acc.total_akhir + r.total_akhir,
+        hpp_akhir: acc.hpp_akhir + r.hpp_akhir,
+        selisih: acc.selisih + r.selisih,
+      }),
+      {
+        total_invoice: 0,
+        total_quantity: 0,
+        total_price: 0,
+        total_discount: 0,
+        total_hpp: 0,
+        total_return: 0,
+        total_hpp_return: 0,
+        total_fo: 0,
+        biaya_admin: 0,
+        total_akhir: 0,
+        hpp_akhir: 0,
+        selisih: 0,
+      }
+    );
+    const margin = sum.total_akhir > 0 ? (sum.selisih / sum.total_akhir) * 100 : 0;
+    return { ...sum, margin };
+  }, [filteredStores]);
+
+  function handleSort(key: keyof StoreSummaryRow) {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'store_name' ? 'asc' : 'desc');
+    }
+    setCurrentPage(1);
+  }
+
+  function exportStoreExcelCsv() {
+    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    const headers = [
+      'STORE NAME',
+      'TOTAL INVOICE',
+      'TOTAL QUANTITY',
+      'TOTAL PRICE',
+      'TOTAL DISCOUNT',
+      'TOTAL HPP',
+      'TOTAL RETURN',
+      'TOTAL HPP RETURN',
+      'TOTAL FO',
+      'BIAYA ADMIN (7%)',
+      'TOTAL AKHIR',
+      'HPP AKHIR',
+      'SELISIH',
+      'MARGIN (%)',
+    ];
+    const rows = filteredStores.map((r) => [
+      r.store_name,
+      r.total_invoice,
+      r.total_quantity,
+      r.total_price,
+      r.total_discount,
+      r.total_hpp,
+      r.total_return,
+      r.total_hpp_return,
+      r.total_fo,
+      r.biaya_admin,
+      r.total_akhir,
+      r.hpp_akhir,
+      r.selisih,
+      r.margin.toFixed(2),
+    ]);
+    rows.push([
+      'Total',
+      storeTotals.total_invoice,
+      storeTotals.total_quantity,
+      storeTotals.total_price,
+      storeTotals.total_discount,
+      storeTotals.total_hpp,
+      storeTotals.total_return,
+      storeTotals.total_hpp_return,
+      storeTotals.total_fo,
+      storeTotals.biaya_admin,
+      storeTotals.total_akhir,
+      storeTotals.hpp_akhir,
+      storeTotals.selisih,
+      storeTotals.margin.toFixed(2),
+    ]);
+    const csv = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `store-sales-summary-${filters.date_from}_sd_${filters.date_to}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   function applyFilters(next?: Partial<Filters>) {
     const params = {
@@ -362,73 +498,216 @@ export default function SalesSummary({
           </div>
         </div>
 
-        {/* Channel & Ekspedisi Breakdown */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-            <h2 className="text-base font-bold text-slate-900">Performa per Channel</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Kontribusi omset dan unit terjual per marketplace</p>
+        {/* Store Sales Summary Table (DataTable Style) */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+          {/* Top Controls: Show entries + PDF/Excel + Search */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 text-sm text-slate-600">
+                <span>Show</span>
+                <select
+                  value={perPage}
+                  onChange={(e) => {
+                    setPerPage(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-800 focus:border-[#0B132B] focus:outline-none"
+                >
+                  <option value={10}>10</option>
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+                <span>entries</span>
+              </div>
 
-            <div className="mt-4 space-y-4">
-              {channelBreakdown.length === 0 ? (
-                <p className="py-6 text-center text-sm text-slate-400">Belum ada data penjualan pada periode ini.</p>
-              ) : (
-                channelBreakdown.map((ch) => (
-                  <div key={ch.channel} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-bold text-slate-800">{formatChannelLabel(ch.channel)}</span>
-                      <span className="font-bold text-slate-900">
-                        {formatRupiah(ch.omset)} ({ch.share_percent}%)
-                      </span>
-                    </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className={`h-full rounded-full ${ch.channel.toUpperCase() === 'SH' ? 'bg-blue-600' : 'bg-[#0B132B]'}`}
-                        style={{ width: `${Math.min(100, Math.max(2, ch.share_percent))}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>{formatNumber(ch.orders)} pesanan</span>
-                      <span>{formatNumber(ch.qty)} pcs terjual</span>
-                    </div>
-                  </div>
-                ))
-              )}
+              <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 bg-slate-50">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  title="Cetak / Simpan PDF"
+                  className="border-r border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-100"
+                >
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={exportStoreExcelCsv}
+                  title="Download Excel / CSV"
+                  className="px-3 py-1.5 text-slate-700 hover:bg-slate-100"
+                >
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.375 19.5h17.25m-17.25 0a1.125 1.125 0 01-1.125-1.125M3.375 19.5h7.5c.621 0 1.125-.504 1.125-1.125m-9.75 0V5.625m0 12.75v-1.5c0-.621.504-1.125 1.125-1.125m18.375 2.625V5.625m0 12.75c0 .621-.504 1.125-1.125 1.125m1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125m0 3.75h-7.5A1.125 1.125 0 0112 18.375m9.75-12.75c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125m19.5 0v1.5c0 .621-.504 1.125-1.125 1.125M2.25 5.625v1.5c0 .621.504 1.125 1.125 1.125m0 0h17.25m-17.25 0h7.5c.621 0 1.125.504 1.125 1.125M3.375 8.25c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125m17.25-3.75h-7.5c-.621 0-1.125.504-1.125 1.125m8.625-1.125c.621 0 1.125.504 1.125 1.125v1.5c0 .621-.504 1.125-1.125 1.125m-17.25 0h7.5m-7.5 0c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125M12 10.875v-1.5m0 1.5c0 .621-.504 1.125-1.125 1.125M12 10.875c0 .621.504 1.125 1.125 1.125m-2.25 0c.621 0 1.125.504 1.125 1.125M10.875 12h-7.5c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125h7.5m-7.5 0h7.5" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-sm text-slate-600">
+              <span>Search:</span>
+              <input
+                type="text"
+                value={tableSearch}
+                onChange={(e) => {
+                  setTableSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder=""
+                className="w-48 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800 focus:border-[#0B132B] focus:outline-none"
+              />
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-            <h2 className="text-base font-bold text-slate-900">Ringkasan Ekspedisi</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Distribusi pengiriman berdasarkan kurir</p>
+          {/* Horizontal Scrollable Table */}
+          <div className="mt-4 overflow-x-auto border-y border-slate-200">
+            <table className="w-full min-w-[1280px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-white text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  {(
+                    [
+                      ['store_name', 'STORE NAME', 'left'],
+                      ['total_invoice', 'TOTAL INVOICE', 'right'],
+                      ['total_quantity', 'TOTAL QUANTITY', 'right'],
+                      ['total_price', 'TOTAL PRICE', 'right'],
+                      ['total_discount', 'TOTAL DISCOUNT', 'right'],
+                      ['total_hpp', 'TOTAL HPP', 'right'],
+                      ['total_return', 'TOTAL RETURN', 'right'],
+                      ['total_hpp_return', 'TOTAL HPP RETURN', 'right'],
+                      ['total_fo', 'TOTAL FO', 'right'],
+                      ['biaya_admin', 'BIAYA ADMIN (7%)', 'right'],
+                      ['total_akhir', 'TOTAL AKHIR', 'right'],
+                      ['hpp_akhir', 'HPP AKHIR', 'right'],
+                      ['selisih', 'SELISIH', 'right'],
+                      ['margin', 'MARGIN', 'right'],
+                    ] as [keyof StoreSummaryRow, string, 'left' | 'right'][]
+                  ).map(([key, label, align]) => {
+                    const active = sortKey === key;
+                    return (
+                      <th
+                        key={key}
+                        onClick={() => handleSort(key)}
+                        className={`cursor-pointer select-none px-3 py-3 whitespace-nowrap hover:bg-slate-50 ${
+                          align === 'right' ? 'text-right' : 'text-left'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          {label}
+                          <span className={`text-[10px] ${active ? 'text-slate-900' : 'text-slate-300'}`}>
+                            {active ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
+                          </span>
+                        </span>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
 
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <th className="pb-2">Ekspedisi</th>
-                    <th className="pb-2 text-right">Order</th>
-                    <th className="pb-2 text-right">Qty</th>
-                    <th className="pb-2 text-right">Omset</th>
+              <tbody className="divide-y divide-slate-100">
+                {pagedStores.length === 0 ? (
+                  <tr>
+                    <td colSpan={14} className="bg-slate-50/70 py-5 text-center text-sm text-slate-500">
+                      No data available in table
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {courierBreakdown.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-6 text-center text-slate-400">
-                        Tidak ada data ekspedisi.
+                ) : (
+                  pagedStores.map((row) => (
+                    <tr key={row.store_name} className="hover:bg-slate-50/80">
+                      <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                        {row.store_name}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatNumber(row.total_invoice)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatNumber(row.total_quantity)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatDecimal(row.total_price)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatDecimal(row.total_discount)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatDecimal(row.total_hpp)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-rose-600">
+                        {formatDecimal(row.total_return)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatDecimal(row.total_hpp_return)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatDecimal(row.total_fo)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-amber-700">
+                        {formatDecimal(row.biaya_admin)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums font-semibold text-slate-900">
+                        {formatDecimal(row.total_akhir)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {formatDecimal(row.hpp_akhir)}
+                      </td>
+                      <td
+                        className={`px-3 py-3 text-right tabular-nums font-bold ${
+                          row.selisih >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {formatDecimal(row.selisih)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums font-bold text-slate-800">
+                        {formatDecimal(row.margin)}%
                       </td>
                     </tr>
-                  ) : (
-                    courierBreakdown.map((c) => (
-                      <tr key={c.courier} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 font-semibold text-slate-800">{c.courier}</td>
-                        <td className="py-2.5 text-right text-slate-700">{formatNumber(c.orders)}</td>
-                        <td className="py-2.5 text-right text-slate-700">{formatNumber(c.qty)}</td>
-                        <td className="py-2.5 text-right font-semibold text-slate-900">{formatRupiah(c.omset)}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                  ))
+                )}
+              </tbody>
+
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50/70 font-bold text-slate-800">
+                  <td className="px-3 py-3">Total</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatNumber(storeTotals.total_invoice)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatNumber(storeTotals.total_quantity)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.total_price)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.total_discount)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.total_hpp)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.total_return)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.total_hpp_return)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.total_fo)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.biaya_admin)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.total_akhir)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.hpp_akhir)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.selisih)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatDecimal(storeTotals.margin)}%</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          {/* Bottom Pagination */}
+          <div className="mt-4 flex flex-col gap-2 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              Showing {totalEntries === 0 ? 0 : startIdx + 1} to {endIdx} of {totalEntries} entries
+            </div>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="font-medium text-slate-600 hover:text-slate-900 disabled:cursor-not-allowed disabled:text-slate-300"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="font-medium text-slate-600 hover:text-slate-900 disabled:cursor-not-allowed disabled:text-slate-300"
+              >
+                Next
+              </button>
             </div>
           </div>
         </div>
