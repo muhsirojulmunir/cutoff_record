@@ -79,21 +79,18 @@ return new class extends Migration
             ->first();
 
         if ($user) {
-            if ($user->trashed()) {
-                $user->restore();
+            if (! $user->role_id) {
+                $user->update(['role_id' => $kreatifRole->id]);
             }
-            $user->update([
-                'name'     => 'Tim Kreatif',
-                'email'    => 'kreatif',
-                'password' => Hash::make('kreatif2026'),
-                'role_id'  => $kreatifRole->id,
-                'status'   => 'active',
-            ]);
         } else {
+            $seedPassword = app()->environment('production')
+                ? ((string) (env('DEFAULT_SEED_PASSWORD') ?: \Illuminate\Support\Str::random(24)))
+                : 'kreatif2026';
+
             User::create([
                 'name'     => 'Tim Kreatif',
                 'email'    => 'kreatif',
-                'password' => Hash::make('kreatif2026'),
+                'password' => Hash::make($seedPassword),
                 'role_id'  => $kreatifRole->id,
                 'status'   => 'active',
             ]);

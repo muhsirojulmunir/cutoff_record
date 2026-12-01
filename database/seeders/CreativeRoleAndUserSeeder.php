@@ -68,27 +68,22 @@ class CreativeRoleAndUserSeeder extends Seeder
             $pic->permissions()->syncWithoutDetaching([$permView->id, $permReview->id]);
         }
 
-        // 4. Buat / Update user 'kreatif'
+        // 4. Buat user 'kreatif' hanya jika belum ada (JANGAN timpa password/status user yang sudah ada!)
         $user = User::withTrashed()->where('email', 'kreatif')->orWhere('email', 'kreatif@record.com')->first();
-        if ($user) {
-            if ($user->trashed()) {
-                $user->restore();
-            }
-            $user->update([
-                'name'     => 'Tim Kreatif',
-                'email'    => 'kreatif',
-                'password' => Hash::make('kreatif2026'),
-                'role_id'  => $kreatifRole->id,
-                'status'   => 'active',
-            ]);
-        } else {
+        if (! $user) {
+            $seedPassword = app()->environment('production')
+                ? ((string) (env('DEFAULT_SEED_PASSWORD') ?: \Illuminate\Support\Str::random(24)))
+                : 'kreatif2026';
+
             User::create([
                 'name'     => 'Tim Kreatif',
                 'email'    => 'kreatif',
-                'password' => Hash::make('kreatif2026'),
+                'password' => Hash::make($seedPassword),
                 'role_id'  => $kreatifRole->id,
                 'status'   => 'active',
             ]);
+        } elseif (! $user->role_id) {
+            $user->update(['role_id' => $kreatifRole->id]);
         }
     }
 }

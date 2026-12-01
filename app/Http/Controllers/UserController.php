@@ -50,13 +50,16 @@ class UserController extends Controller
         ]);
     }
 
-    public function create(): Response
+    public function create(Request $request): Response
     {
         Gate::authorize('user.create');
 
         Role::ensureKreatifRoleExists();
 
-        $roles = Role::orderBy('name')->get(['id', 'name']);
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        $roles = Role::orderBy('name')
+            ->when(! $isSuperAdmin, fn ($q) => $q->where('name', '!=', 'Super Admin'))
+            ->get(['id', 'name']);
 
         return Inertia::render('Users/Create', [
             'roles' => $roles,
@@ -68,14 +71,24 @@ class UserController extends Controller
         Gate::authorize('user.create');
 
         $data = $request->validated();
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+
+        $targetRole = Role::find($data['role_id']);
+        if (! $isSuperAdmin && $targetRole?->name === 'Super Admin') {
+            abort(403, 'Hanya Super Admin yang dapat menetapkan role Super Admin.');
+        }
+
         $data['password'] = Hash::make($data['password']);
 
         // Email unik untuk satu tabel penuh, termasuk user yang sudah dihapus.
         // Kalau emailnya pernah dipakai, akun lamanya dipulihkan dan seluruh
         // datanya ditimpa isian baru — termasuk role dan password.
-        $archived = User::onlyTrashed()->where('email', $data['email'])->first();
+        $archived = User::onlyTrashed()->with('role')->where('email', $data['email'])->first();
 
         if ($archived) {
+            if (! $isSuperAdmin && $archived->role?->name === 'Super Admin') {
+                abort(403, 'Hanya Super Admin yang dapat memulihkan atau mengubah akun Super Admin.');
+            }
             $archived->restore();
             $archived->update($data);
 
@@ -89,13 +102,20 @@ class UserController extends Controller
             ->with('success', 'User berhasil dibuat.');
     }
 
-    public function edit(User $user): Response
+    public function edit(Request $request, User $user): Response
     {
         Gate::authorize('user.edit');
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        if (! $isSuperAdmin && $user->role?->name === 'Super Admin') {
+            abort(403, 'Hanya Super Admin yang dapat mengedit akun Super Admin.');
+        }
+
         Role::ensureKreatifRoleExists();
 
-        $roles = Role::orderBy('name')->get(['id', 'name']);
+        $roles = Role::orderBy('name')
+            ->when(! $isSuperAdmin, fn ($q) => $q->where('name', '!=', 'Super Admin'))
+            ->get(['id', 'name']);
 
         return Inertia::render('Users/Edit', [
             'user'  => $user->load('role'),
@@ -107,7 +127,16 @@ class UserController extends Controller
     {
         Gate::authorize('user.edit');
 
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        if (! $isSuperAdmin && $user->role?->name === 'Super Admin') {
+            abort(403, 'Hanya Super Admin yang dapat mengubah akun Super Admin.');
+        }
+
         $data = $request->validated();
+        $targetRole = Role::find($data['role_id']);
+        if (! $isSuperAdmin && $targetRole?->name === 'Super Admin') {
+            abort(403, 'Hanya Super Admin yang dapat menetapkan role Super Admin.');
+        }
 
         // Hanya update password jika diisi
         if (empty($data['password'])) {
@@ -122,9 +151,14 @@ class UserController extends Controller
             ->with('success', 'User berhasil diperbarui.');
     }
 
-    public function destroy(User $user): RedirectResponse
+    public function destroy(Request $request, User $user): RedirectResponse
     {
         Gate::authorize('user.delete');
+
+        $isSuperAdmin = $request->user()?->isSuperAdmin() ?? false;
+        if (! $isSuperAdmin && $user->role?->name === 'Super Admin') {
+            abort(403, 'Hanya Super Admin yang dapat menghapus akun Super Admin.');
+        }
 
         // Cegah hapus diri sendiri
         if ($user->id === auth()->id()) {

@@ -239,6 +239,7 @@ class MasterStockController extends Controller
      */
     public function clear(Request $request): JsonResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('stock.adjust');
         $this->ensureSchema();
         $warehouse = strtoupper(trim((string) $request->input('warehouse', '')));
         if (! in_array($warehouse, ['A', 'G', 'ALL'])) {

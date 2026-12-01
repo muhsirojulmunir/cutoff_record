@@ -9,10 +9,12 @@ use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
 // --------------------
-// Public / Callback Routes (OAuth Callbacks dari Marketplace)
+// OAuth Callbacks dari Marketplace (Wajib sesi login Admin/Super Admin pemilik akses user.view)
 // --------------------
-Route::get('/marketplace/shopee/callback', [\App\Http\Controllers\ShopeeIntegrationController::class, 'handleCallback'])->name('shopee.callback');
-Route::get('/marketplace/tiktok/callback', [\App\Http\Controllers\TiktokIntegrationController::class, 'handleCallback'])->name('tiktok.callback');
+Route::middleware(['auth', 'can:user.view'])->group(function () {
+    Route::get('/marketplace/shopee/callback', [\App\Http\Controllers\ShopeeIntegrationController::class, 'handleCallback'])->name('shopee.callback');
+    Route::get('/marketplace/tiktok/callback', [\App\Http\Controllers\TiktokIntegrationController::class, 'handleCallback'])->name('tiktok.callback');
+});
 
 // --------------------
 // Guest Routes
@@ -57,44 +59,50 @@ Route::middleware('auth')->group(function () {
     Route::delete('/cut-off-returns/{cutOffReturn}', [CutOffReturnController::class, 'destroy'])->name('cut-off-returns.destroy');
 
     // Master Stok (Gudang A & Gudang G)
-    Route::get('/master-stock', [\App\Http\Controllers\MasterStockController::class, 'index'])->name('master-stock.index');
-    Route::post('/master-stock/import', [\App\Http\Controllers\MasterStockController::class, 'import'])->name('master-stock.import');
-    Route::post('/master-stock/clear', [\App\Http\Controllers\MasterStockController::class, 'clear'])->name('master-stock.clear');
-    Route::get('/master-stock/export', [\App\Http\Controllers\MasterStockController::class, 'export'])->name('master-stock.export');
+    Route::middleware('can:stock.master')->group(function () {
+        Route::get('/master-stock', [\App\Http\Controllers\MasterStockController::class, 'index'])->name('master-stock.index');
+        Route::post('/master-stock/import', [\App\Http\Controllers\MasterStockController::class, 'import'])->name('master-stock.import');
+        Route::post('/master-stock/clear', [\App\Http\Controllers\MasterStockController::class, 'clear'])->name('master-stock.clear');
+        Route::get('/master-stock/export', [\App\Http\Controllers\MasterStockController::class, 'export'])->name('master-stock.export');
+    });
 
     // Stok Produk Shopee (Katalog SKU & Stok)
-    Route::get('/shopee-products', [\App\Http\Controllers\ShopeeProductController::class, 'index'])->name('shopee-products.index');
-    Route::post('/shopee-products/sync', [\App\Http\Controllers\ShopeeProductController::class, 'sync'])->name('shopee-products.sync');
-    Route::post('/shopee-products/auto-sync', [\App\Http\Controllers\ShopeeProductController::class, 'autoSync'])->name('shopee-products.auto-sync');
-    Route::get('/shopee-products/export', [\App\Http\Controllers\ShopeeProductController::class, 'export'])->name('shopee-products.export');
-    Route::post('/shopee-products/compare', [\App\Http\Controllers\ShopeeProductController::class, 'compareStock'])->name('shopee-products.compare');
-    Route::post('/shopee-products/audit-master', [\App\Http\Controllers\ShopeeProductController::class, 'compareWithMaster'])->name('shopee-products.audit-master');
-    Route::post('/shopee-products/zero-out', [\App\Http\Controllers\ShopeeProductController::class, 'zeroOut'])->name('shopee-products.zero-out');
-    Route::get('/shopee-products/zero-history', [\App\Http\Controllers\ShopeeProductController::class, 'zeroHistory'])->name('shopee-products.zero-history');
-    Route::post('/shopee-products/restore', [\App\Http\Controllers\ShopeeProductController::class, 'restoreZeroBatch'])->name('shopee-products.restore');
-    Route::post('/shopee-products/update-stock', [\App\Http\Controllers\ShopeeProductController::class, 'updateStock'])->name('shopee-products.update-stock');
-    Route::get('/shopee-products/variants', [\App\Http\Controllers\ShopeeProductController::class, 'getProductVariants'])->name('shopee-products.variants');
+    Route::middleware('can:stock.shopee')->group(function () {
+        Route::get('/shopee-products', [\App\Http\Controllers\ShopeeProductController::class, 'index'])->name('shopee-products.index');
+        Route::post('/shopee-products/sync', [\App\Http\Controllers\ShopeeProductController::class, 'sync'])->name('shopee-products.sync');
+        Route::post('/shopee-products/auto-sync', [\App\Http\Controllers\ShopeeProductController::class, 'autoSync'])->name('shopee-products.auto-sync');
+        Route::get('/shopee-products/export', [\App\Http\Controllers\ShopeeProductController::class, 'export'])->name('shopee-products.export');
+        Route::post('/shopee-products/compare', [\App\Http\Controllers\ShopeeProductController::class, 'compareStock'])->name('shopee-products.compare');
+        Route::post('/shopee-products/audit-master', [\App\Http\Controllers\ShopeeProductController::class, 'compareWithMaster'])->name('shopee-products.audit-master');
+        Route::post('/shopee-products/zero-out', [\App\Http\Controllers\ShopeeProductController::class, 'zeroOut'])->name('shopee-products.zero-out');
+        Route::get('/shopee-products/zero-history', [\App\Http\Controllers\ShopeeProductController::class, 'zeroHistory'])->name('shopee-products.zero-history');
+        Route::post('/shopee-products/restore', [\App\Http\Controllers\ShopeeProductController::class, 'restoreZeroBatch'])->name('shopee-products.restore');
+        Route::post('/shopee-products/update-stock', [\App\Http\Controllers\ShopeeProductController::class, 'updateStock'])->name('shopee-products.update-stock');
+        Route::get('/shopee-products/variants', [\App\Http\Controllers\ShopeeProductController::class, 'getProductVariants'])->name('shopee-products.variants');
+        Route::post('/shopee-products/map', [\App\Http\Controllers\ShopeeProductController::class, 'mapProduct'])->name('shopee-products.map');
+        Route::post('/shopee-products/bulk-map', [\App\Http\Controllers\ShopeeProductController::class, 'bulkMap'])->name('shopee-products.bulk-map');
+        Route::get('/shopee-products/search-master', [\App\Http\Controllers\ShopeeProductController::class, 'searchMasterStock'])->name('shopee-products.search-master');
+    });
     Route::get('/shopee-products/search-variants', [\App\Http\Controllers\ShopeeProductController::class, 'searchVariants'])->name('shopee-products.search-variants');
-    Route::post('/shopee-products/map', [\App\Http\Controllers\ShopeeProductController::class, 'mapProduct'])->name('shopee-products.map');
-    Route::post('/shopee-products/bulk-map', [\App\Http\Controllers\ShopeeProductController::class, 'bulkMap'])->name('shopee-products.bulk-map');
-    Route::get('/shopee-products/search-master', [\App\Http\Controllers\ShopeeProductController::class, 'searchMasterStock'])->name('shopee-products.search-master');
 
     // Stok Produk TikTok (Katalog SKU & Stok)
-    Route::get('/tiktok-products', [\App\Http\Controllers\TiktokProductController::class, 'index'])->name('tiktok-products.index');
-    Route::post('/tiktok-products/sync', [\App\Http\Controllers\TiktokProductController::class, 'sync'])->name('tiktok-products.sync');
-    Route::post('/tiktok-products/auto-sync', [\App\Http\Controllers\TiktokProductController::class, 'autoSync'])->name('tiktok-products.auto-sync');
-    Route::get('/tiktok-products/export', [\App\Http\Controllers\TiktokProductController::class, 'export'])->name('tiktok-products.export');
-    Route::post('/tiktok-products/compare', [\App\Http\Controllers\TiktokProductController::class, 'compareStock'])->name('tiktok-products.compare');
-    Route::post('/tiktok-products/audit-master', [\App\Http\Controllers\TiktokProductController::class, 'compareWithMaster'])->name('tiktok-products.audit-master');
-    Route::post('/tiktok-products/zero-out', [\App\Http\Controllers\TiktokProductController::class, 'zeroOut'])->name('tiktok-products.zero-out');
-    Route::get('/tiktok-products/zero-history', [\App\Http\Controllers\TiktokProductController::class, 'zeroHistory'])->name('tiktok-products.zero-history');
-    Route::post('/tiktok-products/restore', [\App\Http\Controllers\TiktokProductController::class, 'restoreZeroBatch'])->name('tiktok-products.restore');
-    Route::post('/tiktok-products/update-stock', [\App\Http\Controllers\TiktokProductController::class, 'updateStock'])->name('tiktok-products.update-stock');
-    Route::get('/tiktok-products/variants', [\App\Http\Controllers\TiktokProductController::class, 'getProductVariants'])->name('tiktok-products.variants');
+    Route::middleware('can:stock.tiktok')->group(function () {
+        Route::get('/tiktok-products', [\App\Http\Controllers\TiktokProductController::class, 'index'])->name('tiktok-products.index');
+        Route::post('/tiktok-products/sync', [\App\Http\Controllers\TiktokProductController::class, 'sync'])->name('tiktok-products.sync');
+        Route::post('/tiktok-products/auto-sync', [\App\Http\Controllers\TiktokProductController::class, 'autoSync'])->name('tiktok-products.auto-sync');
+        Route::get('/tiktok-products/export', [\App\Http\Controllers\TiktokProductController::class, 'export'])->name('tiktok-products.export');
+        Route::post('/tiktok-products/compare', [\App\Http\Controllers\TiktokProductController::class, 'compareStock'])->name('tiktok-products.compare');
+        Route::post('/tiktok-products/audit-master', [\App\Http\Controllers\TiktokProductController::class, 'compareWithMaster'])->name('tiktok-products.audit-master');
+        Route::post('/tiktok-products/zero-out', [\App\Http\Controllers\TiktokProductController::class, 'zeroOut'])->name('tiktok-products.zero-out');
+        Route::get('/tiktok-products/zero-history', [\App\Http\Controllers\TiktokProductController::class, 'zeroHistory'])->name('tiktok-products.zero-history');
+        Route::post('/tiktok-products/restore', [\App\Http\Controllers\TiktokProductController::class, 'restoreZeroBatch'])->name('tiktok-products.restore');
+        Route::post('/tiktok-products/update-stock', [\App\Http\Controllers\TiktokProductController::class, 'updateStock'])->name('tiktok-products.update-stock');
+        Route::get('/tiktok-products/variants', [\App\Http\Controllers\TiktokProductController::class, 'getProductVariants'])->name('tiktok-products.variants');
+        Route::post('/tiktok-products/map', [\App\Http\Controllers\TiktokProductController::class, 'mapProduct'])->name('tiktok-products.map');
+        Route::post('/tiktok-products/bulk-map', [\App\Http\Controllers\TiktokProductController::class, 'bulkMap'])->name('tiktok-products.bulk-map');
+        Route::get('/tiktok-products/search-master', [\App\Http\Controllers\TiktokProductController::class, 'searchMasterStock'])->name('tiktok-products.search-master');
+    });
     Route::get('/tiktok-products/search-variants', [\App\Http\Controllers\TiktokProductController::class, 'searchVariants'])->name('tiktok-products.search-variants');
-    Route::post('/tiktok-products/map', [\App\Http\Controllers\TiktokProductController::class, 'mapProduct'])->name('tiktok-products.map');
-    Route::post('/tiktok-products/bulk-map', [\App\Http\Controllers\TiktokProductController::class, 'bulkMap'])->name('tiktok-products.bulk-map');
-    Route::get('/tiktok-products/search-master', [\App\Http\Controllers\TiktokProductController::class, 'searchMasterStock'])->name('tiktok-products.search-master');
 
     // Users Management
     Route::resource('users', UserController::class)->except(['show']);
@@ -213,16 +221,28 @@ Route::middleware('auth')->group(function () {
     Route::get('/reports/sales-summary', [\App\Http\Controllers\SalesSummaryController::class, 'index'])->name('reports.sales-summary');
 });
 
-// Web Cron Trigger untuk sinkronisasi otomatis Cut Off dari cPanel (via curl / wget)
-Route::match(['get', 'post'], '/cron/cutoff-sync/{token?}', function (\Illuminate\Http\Request $request, $token = null) {
-    // Keamanan: jika token dikirimkan, harus valid. Jika dipanggil langsung ke endpoint unik ini, izinkan eksekusi.
-    $providedToken = $token ?? $request->query('token') ?? $request->header('X-Cron-Token');
-    $expectedToken = env('CRON_SYNC_TOKEN', 'recordsh_cutoff_sync_2026');
+$authorizeCronOrSuperAdmin = static function (\Illuminate\Http\Request $request, ?string $token = null): bool {
+    $user = auth()->user();
+    if ($user && ((method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) || $user->role?->name === 'Super Admin')) {
+        return true;
+    }
 
-    if ($providedToken && $providedToken !== $expectedToken) {
+    $expectedToken = trim((string) config('services.cron.sync_token'));
+    if ($expectedToken === '') {
+        return false;
+    }
+
+    $providedToken = trim((string) ($token ?? $request->query('token') ?? $request->header('X-Cron-Token') ?? ''));
+
+    return $providedToken !== '' && hash_equals($expectedToken, $providedToken);
+};
+
+// Web Cron Trigger untuk sinkronisasi otomatis Cut Off dari cPanel (via curl / wget)
+Route::match(['get', 'post'], '/cron/cutoff-sync/{token?}', function (\Illuminate\Http\Request $request, $token = null) use ($authorizeCronOrSuperAdmin) {
+    if (! $authorizeCronOrSuperAdmin($request, $token)) {
         return response()->json([
             'status'  => 'error',
-            'message' => 'Unauthorized cron access: token tidak valid.',
+            'message' => 'Unauthorized cron access: token wajib diisi dan valid.',
         ], 403);
     }
 
@@ -240,20 +260,17 @@ Route::match(['get', 'post'], '/cron/cutoff-sync/{token?}', function (\Illuminat
         \Illuminate\Support\Facades\Log::error('[WebCron] Cut Off sync failed: ' . $e->getMessage());
         return response()->json([
             'status'  => 'error',
-            'message' => 'Sync error: ' . $e->getMessage(),
+            'message' => 'Sinkronisasi gagal dijalankan. Periksa log server.',
         ], 500);
     }
-})->name('cron.cutoff-sync');
+})->middleware('throttle:12,1')->name('cron.cutoff-sync');
 
 // Web Cron Trigger untuk sinkronisasi otomatis Stok & Produk Shopee dari cPanel (via curl / wget)
-Route::match(['get', 'post'], '/cron/shopee-products-sync/{token?}', function (\Illuminate\Http\Request $request, $token = null) {
-    $providedToken = $token ?? $request->query('token') ?? $request->header('X-Cron-Token');
-    $expectedToken = env('CRON_SYNC_TOKEN', 'recordsh_cutoff_sync_2026');
-
-    if ($providedToken && $providedToken !== $expectedToken) {
+Route::match(['get', 'post'], '/cron/shopee-products-sync/{token?}', function (\Illuminate\Http\Request $request, $token = null) use ($authorizeCronOrSuperAdmin) {
+    if (! $authorizeCronOrSuperAdmin($request, $token)) {
         return response()->json([
             'status'  => 'error',
-            'message' => 'Unauthorized cron access: token tidak valid.',
+            'message' => 'Unauthorized cron access: token wajib diisi dan valid.',
         ], 403);
     }
 
@@ -273,20 +290,17 @@ Route::match(['get', 'post'], '/cron/shopee-products-sync/{token?}', function (\
         \Illuminate\Support\Facades\Log::error('[WebCron] Shopee products sync failed: ' . $e->getMessage());
         return response()->json([
             'status'  => 'error',
-            'message' => 'Sync error: ' . $e->getMessage(),
+            'message' => 'Sinkronisasi produk Shopee gagal dijalankan. Periksa log server.',
         ], 500);
     }
-})->name('cron.shopee-products-sync');
+})->middleware('throttle:6,1')->name('cron.shopee-products-sync');
 
 // Web Cron Trigger untuk sinkronisasi otomatis Stok & Produk TikTok Shop dari cPanel (via curl / wget)
-Route::match(['get', 'post'], '/cron/tiktok-products-sync/{token?}', function (\Illuminate\Http\Request $request, $token = null) {
-    $providedToken = $token ?? $request->query('token') ?? $request->header('X-Cron-Token');
-    $expectedToken = env('CRON_SYNC_TOKEN', 'recordsh_cutoff_sync_2026');
-
-    if ($providedToken && $providedToken !== $expectedToken) {
+Route::match(['get', 'post'], '/cron/tiktok-products-sync/{token?}', function (\Illuminate\Http\Request $request, $token = null) use ($authorizeCronOrSuperAdmin) {
+    if (! $authorizeCronOrSuperAdmin($request, $token)) {
         return response()->json([
             'status'  => 'error',
-            'message' => 'Unauthorized cron access: token tidak valid.',
+            'message' => 'Unauthorized cron access: token wajib diisi dan valid.',
         ], 403);
     }
 
@@ -306,20 +320,17 @@ Route::match(['get', 'post'], '/cron/tiktok-products-sync/{token?}', function (\
         \Illuminate\Support\Facades\Log::error('[WebCron] TikTok products sync failed: ' . $e->getMessage());
         return response()->json([
             'status'  => 'error',
-            'message' => 'Sync error: ' . $e->getMessage(),
+            'message' => 'Sinkronisasi produk TikTok gagal dijalankan. Periksa log server.',
         ], 500);
     }
-})->name('cron.tiktok-products-sync');
+})->middleware('throttle:6,1')->name('cron.tiktok-products-sync');
 
 // Web Cron Trigger untuk Auto-Naikkan Produk Shopee berkala (setiap 5-10 menit via cron job cPanel)
-Route::match(['get', 'post'], '/cron/shopee-auto-boost/{token?}', function (\Illuminate\Http\Request $request, $token = null) {
-    $providedToken = $token ?? $request->query('token') ?? $request->header('X-Cron-Token');
-    $expectedToken = env('CRON_SYNC_TOKEN', 'recordsh_cutoff_sync_2026');
-
-    if ($providedToken && $providedToken !== $expectedToken) {
+Route::match(['get', 'post'], '/cron/shopee-auto-boost/{token?}', function (\Illuminate\Http\Request $request, $token = null) use ($authorizeCronOrSuperAdmin) {
+    if (! $authorizeCronOrSuperAdmin($request, $token)) {
         return response()->json([
             'status'  => 'error',
-            'message' => 'Unauthorized cron access: token tidak valid.',
+            'message' => 'Unauthorized cron access: token wajib diisi dan valid.',
         ], 403);
     }
 
@@ -339,20 +350,14 @@ Route::match(['get', 'post'], '/cron/shopee-auto-boost/{token?}', function (\Ill
         \Illuminate\Support\Facades\Log::error('[WebCron] Shopee auto-boost failed: ' . $e->getMessage());
         return response()->json([
             'status'  => 'error',
-            'message' => 'Auto-boost error: ' . $e->getMessage(),
+            'message' => 'Auto-boost gagal dijalankan. Periksa log server.',
         ], 500);
     }
-})->name('cron.shopee-auto-boost');
+})->middleware('throttle:12,1')->name('cron.shopee-auto-boost');
 
 // Helper untuk menjalankan migrasi database otomatis & inisialisasi role dari cPanel / browser
-Route::match(['get', 'post'], '/system/migrate/{token?}', function (\Illuminate\Http\Request $request, $token = null) {
-    $providedToken = $token ?? $request->query('token') ?? $request->header('X-Cron-Token');
-    $expectedToken = env('CRON_SYNC_TOKEN', 'recordsh_cutoff_sync_2026');
-
-    $user = auth()->user();
-    $isSuperAdmin = $user && ((method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) || $user->role?->name === 'Super Admin');
-
-    if (! $isSuperAdmin && $providedToken !== $expectedToken) {
+Route::match(['get', 'post'], '/system/migrate/{token?}', function (\Illuminate\Http\Request $request, $token = null) use ($authorizeCronOrSuperAdmin) {
+    if (! $authorizeCronOrSuperAdmin($request, $token)) {
         return response()->json([
             'status'  => 'error',
             'message' => 'Unauthorized: Token tidak valid atau belum login sebagai Super Admin.',
@@ -383,10 +388,10 @@ Route::match(['get', 'post'], '/system/migrate/{token?}', function (\Illuminate\
             'clear_output'   => trim($clearOutput),
         ]);
     } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error('[SystemMigrate] Failed: ' . $e->getMessage());
         return response()->json([
             'status'  => 'error',
-            'message' => $e->getMessage(),
-            'trace'   => $e->getTraceAsString(),
+            'message' => 'Migrasi gagal dijalankan. Periksa log server.',
         ], 500);
     }
 })->name('system.migrate');

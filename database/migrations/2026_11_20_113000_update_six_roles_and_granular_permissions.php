@@ -240,19 +240,19 @@ return new class extends Migration
 
             $user = User::withTrashed()->where('email', $item['email'])->first();
             if ($user) {
-                $user->restore();
-                $user->update([
-                    'name'     => $item['name'],
-                    'role_id'  => $role->id,
-                    'password' => Hash::make($item['password']),
-                    'status'   => 'active',
-                ]);
+                if (! $user->role_id) {
+                    $user->update(['role_id' => $role->id]);
+                }
             } else {
+                $seedPassword = app()->environment('production')
+                    ? ((string) (env('DEFAULT_SEED_PASSWORD') ?: \Illuminate\Support\Str::random(24)))
+                    : $item['password'];
+
                 User::create([
                     'name'     => $item['name'],
                     'email'    => $item['email'],
                     'role_id'  => $role->id,
-                    'password' => Hash::make($item['password']),
+                    'password' => Hash::make($seedPassword),
                     'status'   => 'active',
                 ]);
             }

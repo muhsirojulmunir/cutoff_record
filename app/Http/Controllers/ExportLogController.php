@@ -59,7 +59,7 @@ class ExportLogController extends Controller
             'file_name'   => ['required', 'string', 'max:255'],
             'module'      => ['required', 'string', 'max:100'],
             'description' => ['nullable', 'string', 'max:255'],
-            'file'        => ['nullable', 'file', 'max:20480'],
+            'file'        => ['nullable', 'file', 'mimes:xlsx,xls,csv,txt,pdf', 'max:20480'],
         ], [], [
             'file_name'   => 'Nama file',
             'module'      => 'Modul',

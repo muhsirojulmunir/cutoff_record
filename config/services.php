@@ -71,4 +71,8 @@ return [
         'zipcode'  => env('WAREHOUSE_ZIPCODE', '60124'),
     ],
 
+    'cron' => [
+        'sync_token' => env('CRON_SYNC_TOKEN'),
+    ],
+
 ];

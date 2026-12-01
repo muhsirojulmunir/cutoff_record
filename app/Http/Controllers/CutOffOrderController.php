@@ -1092,12 +1092,38 @@ XML;
      * Webhook penerima data dari Google Apps Script.
      * Otomatis Insert jika baru, atau Update kolom yang diedit di spreadsheet.
      */
+    private function verifyExternalSyncToken(Request $request): bool
+    {
+        $expected = trim((string) config('services.cron.sync_token'));
+        if ($expected === '') {
+            return false;
+        }
+
+        $provided = trim((string) (
+            $request->input('secret_token')
+            ?? $request->input('token')
+            ?? $request->query('token')
+            ?? $request->header('X-Sync-Token')
+            ?? $request->header('X-Cron-Token')
+            ?? ''
+        ));
+
+        return $provided !== '' && hash_equals($expected, $provided);
+    }
+
     public function syncFromSheet(Request $request): \Illuminate\Http\JsonResponse
     {
+        if (! $this->verifyExternalSyncToken($request)) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Token keamanan tidak valid atau belum disertakan.',
+            ], 403);
+        }
+
         $items = $request->input('rows');
         if (empty($items)) {
             // Jika dikirim satu baris langsung
-            $single = $request->except(['secret_token']);
+            $single = $request->except(['secret_token', 'token']);
             if (!empty($single['order_number'])) {
                 $items = [$single];
             }
@@ -1166,10 +1192,8 @@ XML;
      */
     public function exportForSheet(Request $request): JsonResponse
     {
-        $token = $request->query('token') ?? $request->header('X-Sync-Token');
-        $expectedToken = env('CRON_SYNC_TOKEN', 'recordsh_cutoff_sync_2026');
-        if ($token && $token !== $expectedToken) {
-            return response()->json(['status' => 'error', 'message' => 'Token keamanan tidak valid.'], 403);
+        if (! $this->verifyExternalSyncToken($request)) {
+            return response()->json(['status' => 'error', 'message' => 'Token keamanan tidak valid atau belum disertakan.'], 403);
         }
 
         $dateInput = $request->query('date', now('Asia/Jakarta')->toDateString());

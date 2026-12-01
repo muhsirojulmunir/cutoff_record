@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -33,6 +35,15 @@ class LoginController extends Controller
         $password = $request->input('password');
         $remember = $request->boolean('remember');
 
+        $throttleKey = Str::transliterate(Str::lower($username) . '|' . $request->ip());
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+            return back()->withErrors([
+                'username' => "Terlalu banyak percobaan login gagal (maksimal 5x). Silakan coba lagi dalam {$seconds} detik.",
+            ])->onlyInput('username');
+        }
+
         // Cek login via username (pada kolom email)
         $attempt = Auth::attempt(['email' => $username, 'password' => $password], $remember);
 
@@ -46,6 +57,7 @@ class LoginController extends Controller
         }
 
         if (!$attempt) {
+            RateLimiter::hit($throttleKey, 60);
             return back()->withErrors([
                 'username' => 'Username atau password yang Anda masukkan tidak sesuai.',
             ])->onlyInput('username');
@@ -54,11 +66,13 @@ class LoginController extends Controller
         // Block inactive accounts
         if (!Auth::user()->isActive()) {
             Auth::logout();
+            RateLimiter::hit($throttleKey, 60);
             return back()->withErrors([
                 'username' => 'Akun Anda telah dinonaktifkan. Hubungi administrator.',
             ])->onlyInput('username');
         }
 
+        RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));
