@@ -7,8 +7,8 @@ use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\CreativeRoleAndUserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
 class SecurityHardeningTest extends TestCase
@@ -26,7 +26,9 @@ class SecurityHardeningTest extends TestCase
             'status'   => 'active',
         ]);
 
-        RateLimiter::clear('adminlock@test.local|127.0.0.1');
+        $throttleKey = 'adminlock@test.local|127.0.0.1';
+        Cache::forget("login_attempts:{$throttleKey}");
+        Cache::forget("login_lock_until:{$throttleKey}");
 
         for ($i = 1; $i <= 5; $i++) {
             $resp = $this->post('/login', [
@@ -39,22 +41,37 @@ class SecurityHardeningTest extends TestCase
             if ($i === 4) {
                 $this->assertStringContainsString('Peringatan: sekali lagi salah akan tidak bisa login', $msg);
             } elseif ($i === 5) {
-                $this->assertStringContainsString('maksimal 5x', $msg);
-                $this->assertMatchesRegularExpression('/coba lagi dalam \d+ detik/i', $msg);
+                // Penalti penuh 60 detik dihitung sejak salah ke-5
+                $this->assertStringContainsString('dalam 60 detik.', $msg);
             }
 
             $this->assertGuest();
         }
 
-        // Percobaan ke-6 meskipun password benar tetap ditolak selama masa tunggu 60 detik
+        // Meskipun halaman /login di-refresh, penalti tetap aktif dan dikirim ke frontend
+        $refreshResp = $this->get('/login')->assertOk();
+        $refreshResp->assertInertia(fn ($page) => $page
+            ->component('Auth/Login')
+            ->where('initialLockout.username', 'adminlock@test.local')
+            ->where('initialLockout.seconds', fn ($s) => $s >= 58 && $s <= 60)
+        );
+
+        // Percobaan ke-6 saat masih terkunci meskipun password benar tetap ditolak
         $blocked = $this->post('/login', [
             'username' => 'adminlock@test.local',
             'password' => 'SecretPass123!',
         ]);
         $blocked->assertSessionHasErrors('username');
-        $errorMsg = session('errors')->first('username');
-        $this->assertStringContainsString('maksimal 5x', $errorMsg);
         $this->assertGuest();
+
+        // Simulasikan 60 detik sudah lewat, lalu gagal lagi -> penalti naik jadi 120 detik (2 menit)
+        Cache::forget("login_lock_until:{$throttleKey}");
+        $sixthFail = $this->post('/login', [
+            'username' => 'adminlock@test.local',
+            'password' => 'still-wrong',
+        ]);
+        $sixthFail->assertSessionHasErrors('username');
+        $this->assertStringContainsString('dalam 120 detik.', session('errors')->first('username'));
     }
 
     public function test_sheet_api_and_cron_endpoints_reject_missing_or_default_tokens(): void

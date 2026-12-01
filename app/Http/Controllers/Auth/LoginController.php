@@ -6,7 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -16,9 +16,43 @@ class LoginController extends Controller
     /**
      * Show the login form.
      */
-    public function showLoginForm(): Response
+    public function showLoginForm(Request $request): Response
     {
-        return Inertia::render('Auth/Login');
+        $lockedUsername = (string) $request->session()->get('login_locked_username', '');
+        $initialLockout = null;
+
+        if ($lockedUsername !== '') {
+            $remaining = $this->getRemainingLockSeconds($this->throttleKey($lockedUsername, (string) $request->ip()));
+            if ($remaining > 0) {
+                $initialLockout = [
+                    'username' => $lockedUsername,
+                    'seconds'  => $remaining,
+                ];
+            } else {
+                $request->session()->forget('login_locked_username');
+            }
+        }
+
+        return Inertia::render('Auth/Login', [
+            'initialLockout' => $initialLockout,
+        ]);
+    }
+
+    private function throttleKey(string $username, string $ip): string
+    {
+        return Str::transliterate(Str::lower(trim($username)) . '|' . $ip);
+    }
+
+    private function getRemainingLockSeconds(string $key): int
+    {
+        $lockUntil = (int) Cache::get("login_lock_until:{$key}", 0);
+        return max(0, $lockUntil - time());
+    }
+
+    private function formatLockMessage(int $seconds, int $attempts): string
+    {
+        $maxLabel = $attempts > 5 ? "percobaan ke-{$attempts}" : 'maksimal 5x';
+        return "Terlalu banyak percobaan login gagal ({$maxLabel}). Silakan coba lagi dalam {$seconds} detik.";
     }
 
     /**
@@ -35,12 +69,14 @@ class LoginController extends Controller
         $password = $request->input('password');
         $remember = $request->boolean('remember');
 
-        $throttleKey = Str::transliterate(Str::lower($username) . '|' . $request->ip());
+        $throttleKey = $this->throttleKey($username, (string) $request->ip());
+        $remaining = $this->getRemainingLockSeconds($throttleKey);
 
-        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
-            $seconds = RateLimiter::availableIn($throttleKey);
+        if ($remaining > 0) {
+            $attempts = (int) Cache::get("login_attempts:{$throttleKey}", 5);
+            $request->session()->put('login_locked_username', $username);
             return back()->withErrors([
-                'username' => "Terlalu banyak percobaan login gagal (maksimal 5x). Silakan coba lagi dalam {$seconds} detik.",
+                'username' => $this->formatLockMessage($remaining, $attempts),
             ])->onlyInput('username');
         }
 
@@ -57,13 +93,17 @@ class LoginController extends Controller
         }
 
         if (!$attempt) {
-            RateLimiter::hit($throttleKey, 60);
-            $attempts = RateLimiter::attempts($throttleKey);
+            $attempts = (int) Cache::get("login_attempts:{$throttleKey}", 0) + 1;
+            Cache::put("login_attempts:{$throttleKey}", $attempts, now()->addMinutes(30));
 
             if ($attempts >= 5) {
-                $seconds = max(1, RateLimiter::availableIn($throttleKey));
+                // Penalti mulai dihitung penuh saat salah ke-5 (60s), lalu naik 2x lipat (120s, 240s, dst, maks 15 menit)
+                $penaltySeconds = min(900, 60 * (2 ** ($attempts - 5)));
+                Cache::put("login_lock_until:{$throttleKey}", time() + $penaltySeconds, $penaltySeconds + 5);
+                $request->session()->put('login_locked_username', $username);
+
                 return back()->withErrors([
-                    'username' => "Terlalu banyak percobaan login gagal (maksimal 5x). Silakan coba lagi dalam {$seconds} detik.",
+                    'username' => $this->formatLockMessage($penaltySeconds, $attempts),
                 ])->onlyInput('username');
             }
 
@@ -81,13 +121,14 @@ class LoginController extends Controller
         // Block inactive accounts
         if (!Auth::user()->isActive()) {
             Auth::logout();
-            RateLimiter::hit($throttleKey, 60);
             return back()->withErrors([
                 'username' => 'Akun Anda telah dinonaktifkan. Hubungi administrator.',
             ])->onlyInput('username');
         }
 
-        RateLimiter::clear($throttleKey);
+        Cache::forget("login_attempts:{$throttleKey}");
+        Cache::forget("login_lock_until:{$throttleKey}");
+        $request->session()->forget('login_locked_username');
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));

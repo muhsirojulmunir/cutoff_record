@@ -10,20 +10,39 @@ const FEATURES = [
 
 const REMEMBER_USERNAME_KEY = 'cutoff_saved_username';
 
-export default function Login() {
+interface LoginProps {
+  initialLockout?: {
+    username: string;
+    seconds: number;
+  } | null;
+}
+
+export default function Login({ initialLockout = null }: LoginProps) {
   const usernameInputRef = useRef<HTMLInputElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
 
   const { data, setData, post, processing, errors } = useForm({
-    username: '',
+    username: initialLockout?.username ?? '',
     password: '',
     remember: false,
   });
 
   const [showPassword, setShowPassword] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [lockoutSeconds, setLockoutSeconds] = useState(0);
-  const [lockedUsername, setLockedUsername] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(initialLockout?.seconds ?? 0);
+  const [lockedUsername, setLockedUsername] = useState((initialLockout?.username ?? '').trim().toLowerCase());
+
+  // Sinkronkan jika prop initialLockout berubah (misal saat refresh F5 / navigasi Inertia)
+  useEffect(() => {
+    if (initialLockout && initialLockout.seconds > 0) {
+      setLockoutSeconds(initialLockout.seconds);
+      setLockedUsername(initialLockout.username.trim().toLowerCase());
+      setData((prev) => ({
+        ...prev,
+        username: prev.username || initialLockout.username,
+      }));
+    }
+  }, [initialLockout]);
 
   // Tangkap sisa detik lockout dari pesan error backend & mulai hitung mundur live
   useEffect(() => {
