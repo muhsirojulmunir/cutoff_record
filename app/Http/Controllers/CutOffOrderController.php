@@ -1137,22 +1137,95 @@ XML;
         }
 
         $synced = 0;
+        $todayWib = now('Asia/Jakarta')->toDateString();
+
         foreach ($items as $r) {
             if (empty($r['order_number'])) {
                 continue;
             }
 
             $orderNumber = trim((string) $r['order_number']);
-            $orderDate = !empty($r['order_date']) ? (string) $r['order_date'] : now()->toDateString();
-            if (str_contains($orderDate, 'T')) {
-                $orderDate = explode('T', $orderDate)[0];
+            $rawDateStr = !empty($r['order_date']) ? trim((string) $r['order_date']) : $todayWib;
+            if (str_contains($rawDateStr, 'T')) {
+                $rawDateStr = explode('T', $rawDateStr)[0];
             }
 
-            CutOffOrder::updateOrCreate(
-                ['order_number' => $orderNumber],
-                [
+            // Normalisasi format tanggal dari Google Sheets (dd-mm-yy / dd-mm-yyyy -> YYYY-mm-dd)
+            $orderDate = $todayWib;
+            if (preg_match('/^\d{4}-\d{2}-\d{2}/', $rawDateStr)) {
+                $orderDate = substr($rawDateStr, 0, 10);
+            } elseif (preg_match('/^(\d{2})-(\d{2})-(\d{2})$/', $rawDateStr, $m)) {
+                $orderDate = "20{$m[3]}-{$m[2]}-{$m[1]}";
+            } elseif (preg_match('/^(\d{2})-(\d{2})-(\d{4})$/', $rawDateStr, $m)) {
+                $orderDate = "{$m[3]}-{$m[2]}-{$m[1]}";
+            }
+
+            $existing = CutOffOrder::query()->where('order_number', $orderNumber)->first();
+
+            $incomingEstNet = array_key_exists('est_net_income', $r) || array_key_exists('est_bersih', $r)
+                ? self::parseCleanNumber($r['est_net_income'] ?? $r['est_bersih'] ?? null)
+                : null;
+            $incomingNetPayout = array_key_exists('marketplace_net_payout', $r)
+                ? self::parseCleanNumber($r['marketplace_net_payout'])
+                : $incomingEstNet;
+
+            if ($existing) {
+                // Jangan pernah menimpa processed_at, order_date, atau field yang sudah terisi dengan null/now()
+                $updates = [];
+
+                $stringFields = [
+                    'jl_number', 'buyer_username', 'shipping_courier',
+                    'sku_utama', 'sku_pengganti', 'product_name', 'variation_name',
+                    'package_count', 'info_gudang', 'order_status', 'keterangan_solutif',
+                    'sheet_dpp', 'dpp_number',
+                ];
+                foreach ($stringFields as $field) {
+                    if (array_key_exists($field, $r) && trim((string) $r[$field]) !== '') {
+                        $updates[$field] = trim((string) $r[$field]);
+                    }
+                }
+
+                if (!empty($r['channel']) && strtoupper(trim((string) $r['channel'])) !== 'MANUAL') {
+                    $updates['channel'] = trim((string) $r['channel']);
+                }
+                if (isset($r['qty']) && (int) $r['qty'] > 0) {
+                    $updates['qty'] = (int) $r['qty'];
+                }
+                if (isset($r['recheck_qty']) && $r['recheck_qty'] !== '') {
+                    $updates['recheck_qty'] = (int) $r['recheck_qty'];
+                }
+                if ($incomingEstNet !== null && $incomingEstNet > 0) {
+                    $updates['est_net_income'] = $incomingEstNet;
+                }
+                if ($incomingNetPayout !== null && $incomingNetPayout > 0) {
+                    $updates['marketplace_net_payout'] = $incomingNetPayout;
+                }
+
+                // Isi processed_at HANYA jika sebelumnya kosong & bukan pesanan batal tanpa riwayat proses
+                if ($existing->processed_at === null) {
+                    if (!empty($r['processed_at'])) {
+                        $updates['processed_at'] = $r['processed_at'];
+                    } else {
+                        $updates['processed_at'] = $orderDate === $todayWib
+                            ? now('Asia/Jakarta')->format('Y-m-d H:i:s')
+                            : $orderDate . ' 00:00:00';
+                    }
+                }
+
+                if (!empty($updates)) {
+                    $existing->update($updates);
+                }
+            } else {
+                $defaultProcessedAt = !empty($r['processed_at'])
+                    ? $r['processed_at']
+                    : ($orderDate === $todayWib
+                        ? now('Asia/Jakarta')->format('Y-m-d H:i:s')
+                        : $orderDate . ' 00:00:00');
+
+                CutOffOrder::create([
+                    'order_number'           => $orderNumber,
                     'order_date'             => $orderDate,
-                    'processed_at'           => !empty($r['processed_at']) ? $r['processed_at'] : now('Asia/Jakarta')->format('Y-m-d H:i:s'),
+                    'processed_at'           => $defaultProcessedAt,
                     'channel'                => !empty($r['channel']) ? trim((string) $r['channel']) : 'MANUAL',
                     'jl_number'              => !empty($r['jl_number']) ? trim((string) $r['jl_number']) : null,
                     'buyer_username'         => !empty($r['buyer_username']) ? trim((string) $r['buyer_username']) : null,
@@ -1167,12 +1240,12 @@ XML;
                     'info_gudang'            => !empty($r['info_gudang']) ? trim((string) $r['info_gudang']) : null,
                     'order_status'           => !empty($r['order_status']) ? trim((string) $r['order_status']) : null,
                     'keterangan_solutif'     => !empty($r['keterangan_solutif']) ? trim((string) $r['keterangan_solutif']) : null,
-                    'est_net_income'         => self::parseCleanNumber($r['est_net_income'] ?? $r['est_bersih'] ?? null),
-                    'marketplace_net_payout' => self::parseCleanNumber($r['marketplace_net_payout'] ?? $r['est_net_income'] ?? $r['est_bersih'] ?? null),
+                    'est_net_income'         => $incomingEstNet ?? 0,
+                    'marketplace_net_payout' => $incomingNetPayout ?? 0,
                     'sheet_dpp'              => !empty($r['sheet_dpp']) ? trim((string) $r['sheet_dpp']) : null,
                     'dpp_number'             => !empty($r['dpp_number']) ? trim((string) $r['dpp_number']) : null,
-                ]
-            );
+                ]);
+            }
 
             $synced++;
         }
