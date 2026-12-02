@@ -94,8 +94,32 @@ class SecurityHardeningTest extends TestCase
         $this->getJson('/cron/cutoff-sync/recordsh_cutoff_sync_2026')->assertForbidden();
         $this->getJson('/api/cutoff/export-sheet?token=recordsh_cutoff_sync_2026')->assertForbidden();
 
-        // Dengan token valid diizinkan
-        $this->getJson('/api/cutoff/export-sheet?token=tok_rahasiaku_998877')->assertOk();
+        // Dengan token valid diizinkan & menyertakan jl_number serta urutan SH -> jeda -> TT
+        $today = now('Asia/Jakarta')->toDateString();
+        \App\Models\CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-EXP-1',
+            'jl_number'    => 'JL/00100550',
+            'order_date'   => $today . ' 10:00:00',
+            'processed_at' => $today . ' 10:05:00',
+            'qty'          => 1,
+        ]);
+        \App\Models\CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => 'TT-EXP-1',
+            'jl_number'    => 'JL/00100551',
+            'order_date'   => $today . ' 10:10:00',
+            'processed_at' => $today . ' 10:15:00',
+            'qty'          => 1,
+        ]);
+
+        $this->getJson("/api/cutoff/export-sheet?token=tok_rahasiaku_998877&date={$today}")
+            ->assertOk()
+            ->assertJsonPath('rows.0.toko', 'SH')
+            ->assertJsonPath('rows.0.jl_number', 'JL/00100550')
+            ->assertJsonPath('rows.1.is_separator', true)
+            ->assertJsonPath('rows.2.toko', 'TT')
+            ->assertJsonPath('rows.2.jl_number', 'JL/00100551');
     }
 
     public function test_unauthorized_role_cannot_access_or_clear_stock_modules(): void

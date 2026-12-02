@@ -1216,13 +1216,13 @@ XML;
         $rows = [];
         $no = 1;
 
-        // 1. Blok Pesanan Shopee (SH)
-        foreach ($shOrders as $order) {
-            $rows[] = [
+        $mapOrderRow = static function (CutOffOrder $order, string $tokoLabel) use ($formattedDate, &$no): array {
+            return [
                 'tgl'          => $formattedDate,
                 'no'           => $no++,
-                'toko'         => 'SH',
+                'toko'         => $tokoLabel,
                 'no_pesanan'   => (string) $order->order_number,
+                'jl_number'    => (string) ($order->jl_number ?? ''),
                 'nama_barang'  => (string) ($order->product_name ?? ''),
                 'sku_utama'    => (string) ($order->sku_utama ?? ''),
                 'qty'          => (int) ($order->qty ?? 1),
@@ -1232,6 +1232,11 @@ XML;
                 'pengiriman'   => (string) ($order->shipping_courier ?? ''),
                 'is_separator' => false,
             ];
+        };
+
+        // 1. Blok Pesanan Shopee (SH)
+        foreach ($shOrders as $order) {
+            $rows[] = $mapOrderRow($order, 'SH');
         }
 
         // 2. Baris Jeda Kosong antara SH dan TT (jika ada pesanan TT atau SH)
@@ -1241,6 +1246,7 @@ XML;
                 'no'           => '',
                 'toko'         => '',
                 'no_pesanan'   => '',
+                'jl_number'    => '',
                 'nama_barang'  => '',
                 'sku_utama'    => '',
                 'qty'          => '',
@@ -1254,38 +1260,12 @@ XML;
 
         // 3. Blok Pesanan TikTok (TT)
         foreach ($ttOrders as $order) {
-            $rows[] = [
-                'tgl'          => $formattedDate,
-                'no'           => $no++,
-                'toko'         => 'TT',
-                'no_pesanan'   => (string) $order->order_number,
-                'nama_barang'  => (string) ($order->product_name ?? ''),
-                'sku_utama'    => (string) ($order->sku_utama ?? ''),
-                'qty'          => (int) ($order->qty ?? 1),
-                'paket_resi'   => (string) ($order->package_count ?: '1'),
-                'userpembeli'  => (string) ($order->buyer_username ?? ''),
-                'est_bersih'   => (float) ($order->est_net_income ?? 0),
-                'pengiriman'   => (string) ($order->shipping_courier ?? ''),
-                'is_separator' => false,
-            ];
+            $rows[] = $mapOrderRow($order, 'TT');
         }
 
         // 4. Saluran Lain jika ada (Lazada, Manual, dll)
         foreach ($otherOrders as $order) {
-            $rows[] = [
-                'tgl'          => $formattedDate,
-                'no'           => $no++,
-                'toko'         => (string) $order->channel,
-                'no_pesanan'   => (string) $order->order_number,
-                'nama_barang'  => (string) ($order->product_name ?? ''),
-                'sku_utama'    => (string) ($order->sku_utama ?? ''),
-                'qty'          => (int) ($order->qty ?? 1),
-                'paket_resi'   => (string) ($order->package_count ?: '1'),
-                'userpembeli'  => (string) ($order->buyer_username ?? ''),
-                'est_bersih'   => (float) ($order->est_net_income ?? 0),
-                'pengiriman'   => (string) ($order->shipping_courier ?? ''),
-                'is_separator' => false,
-            ];
+            $rows[] = $mapOrderRow($order, (string) $order->channel);
         }
 
         return response()->json([
