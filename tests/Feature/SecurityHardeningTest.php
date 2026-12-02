@@ -96,6 +96,16 @@ class SecurityHardeningTest extends TestCase
 
         // Dengan token valid diizinkan & menyertakan jl_number serta urutan SH -> jeda -> TT
         $today = now('Asia/Jakarta')->toDateString();
+        $yesterday = now('Asia/Jakarta')->subDay()->toDateString();
+
+        \App\Models\CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-YEST-1',
+            'jl_number'    => 'JL/00100549',
+            'order_date'   => $yesterday . ' 10:00:00',
+            'processed_at' => $yesterday . ' 10:05:00',
+            'qty'          => 1,
+        ]);
         \App\Models\CutOffOrder::create([
             'channel'      => 'SH',
             'order_number' => 'SH-EXP-1',
@@ -119,7 +129,9 @@ class SecurityHardeningTest extends TestCase
             ->assertJsonPath('rows.0.jl_number', 'JL/00100550')
             ->assertJsonPath('rows.1.is_separator', true)
             ->assertJsonPath('rows.2.toko', 'TT')
-            ->assertJsonPath('rows.2.jl_number', 'JL/00100551');
+            ->assertJsonPath('rows.2.jl_number', 'JL/00100551')
+            ->assertJsonPath('recent_jl_map.SH-YEST-1', 'JL/00100549')
+            ->assertJsonPath('recent_jl_map.SH-EXP-1', 'JL/00100550');
     }
 
     public function test_unauthorized_role_cannot_access_or_clear_stock_modules(): void

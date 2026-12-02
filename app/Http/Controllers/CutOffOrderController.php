@@ -1268,6 +1268,21 @@ XML;
             $rows[] = $mapOrderRow($order, (string) $order->channel);
         }
 
+        // Sertakan peta NO.PESANAN => NO JL untuk pesanan 4 hari terakhir (kemarin, hari ini, dst)
+        $jlSince = \Carbon\Carbon::parse($dateInput, 'Asia/Jakarta')->subDays(3)->startOfDay()->format('Y-m-d H:i:s');
+        $recentJlMap = CutOffOrder::query()
+            ->whereNull('deleted_at')
+            ->whereNotNull('jl_number')
+            ->where('jl_number', '!=', '')
+            ->where(function ($q) use ($jlSince) {
+                $q->where('processed_at', '>=', $jlSince)
+                  ->orWhere('order_date', '>=', $jlSince)
+                  ->orWhere('updated_at', '>=', $jlSince);
+            })
+            ->pluck('jl_number', 'order_number')
+            ->map(static fn ($v) => trim((string) $v))
+            ->all();
+
         return response()->json([
             'status'         => 'success',
             'date'           => $dateInput,
@@ -1281,6 +1296,7 @@ XML;
                 'EST BERSIH', 'PENGIRIMAN'
             ],
             'rows'           => $rows,
+            'recent_jl_map'  => $recentJlMap,
         ]);
     }
 
