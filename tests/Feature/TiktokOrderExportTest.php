@@ -36,6 +36,7 @@ class TiktokOrderExportTest extends TestCase
         TiktokOrder::create([
             'tiktok_account_id'    => $account->id,
             'order_sn'             => '587509886299374787',
+            'package_number'       => 'PKG-587509886299374787', // simulasi nilai fallback lama di DB
             'order_status'         => 'AWAITING_COLLECTION',
             'tracking_number'      => 'JY2430704324',
             'shipping_carrier'     => 'J&T Express',
@@ -49,7 +50,7 @@ class TiktokOrderExportTest extends TestCase
                 'phone'        => '(+62)858******15',
                 'city'         => 'Kab. Majalengka',
                 'province'     => 'Jawa Barat',
-                'full_address' => '***************************',
+                'full_address' => 'Indonesia, Jawa Barat, Kab. Majalengka, ****, ********, ***************************',
             ],
             'items_json'           => [
                 [
@@ -69,6 +70,18 @@ class TiktokOrderExportTest extends TestCase
                 'warehouse_name'       => 'RecordShoes',
                 'order_channel'        => 'Videos',
                 'creator_handle'       => 'vzkidsshope',
+                'packages'             => [
+                    ['id' => '1221084097882326211'],
+                ],
+                'recipient_address'    => [
+                    'address_detail' => '***************************',
+                    'district_info'  => [
+                        ['address_level' => 'L1', 'address_level_name' => 'Province', 'address_name' => 'Jawa Barat'],
+                        ['address_level' => 'L2', 'address_level_name' => 'Regency', 'address_name' => 'Kab. Majalengka'],
+                        ['address_level' => 'L3', 'address_level_name' => 'District', 'address_name' => '****'],
+                        ['address_level' => 'L4', 'address_level_name' => 'Village', 'address_name' => '********'],
+                    ],
+                ],
                 'payment'              => [
                     'shipping_fee'                   => 0,
                     'original_shipping_fee'          => 21500,
@@ -104,6 +117,10 @@ class TiktokOrderExportTest extends TestCase
         $this->assertEquals('21500', $row[17]);
         $this->assertEquals('21500', $row[19]);
         $this->assertEquals('JY2430704324', $row[39]);
+        $this->assertEquals('****', $row[50]); // Districts
+        $this->assertEquals('********', $row[51]); // Villages
+        $this->assertEquals('***************************', $row[52]); // Detail Address tanpa prefix Indonesia
+        $this->assertEquals('1221084097882326211', $row[57]); // Package ID asli bukan PKG-...
         $this->assertEquals('Videos', $row[63]);
         $this->assertEquals('vzkidsshope', $row[64]);
 

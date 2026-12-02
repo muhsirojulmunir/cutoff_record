@@ -872,29 +872,43 @@ class TiktokOrderController extends Controller
             }
 
             $recipient = is_array($order->recipient_data) ? $order->recipient_data : [];
-            $recipientName = (string) ($recipient['name'] ?? '');
-            $recipientPhone = (string) ($recipient['phone'] ?? '');
-            $recipientAddress = (string) ($recipient['full_address'] ?? $recipient['address_detail'] ?? '');
-            $recipientCity = (string) ($recipient['city'] ?? '');
-            $recipientProvince = (string) ($recipient['province'] ?? $recipient['state'] ?? $recipient['region'] ?? '');
-            $recipientZipcode = (string) ($recipient['zipcode'] ?? $recipient['postal_code'] ?? '');
-            $recipientDistrict = (string) ($recipient['district'] ?? '');
-            $recipientVillage = (string) ($recipient['village'] ?? '');
+            $rawRecip = is_array($rawPayload['recipient_address'] ?? null) ? $rawPayload['recipient_address'] : [];
 
-            if (empty($recipientName) && isset($rawPayload['recipient_address']['name'])) {
-                $recipientName = (string) $rawPayload['recipient_address']['name'];
+            $recipientName = (string) ($recipient['name'] ?? $rawRecip['name'] ?? '');
+            $recipientPhone = (string) ($recipient['phone'] ?? $rawRecip['phone'] ?? '');
+            $recipientAddress = (string) ($rawRecip['address_detail'] ?? $rawRecip['address_line1'] ?? $recipient['address_detail'] ?? $recipient['full_address'] ?? $rawRecip['full_address'] ?? '');
+            $recipientAddress2 = (string) ($recipient['address_line2'] ?? $rawRecip['address_line2'] ?? '');
+            $recipientZipcode = (string) ($recipient['zipcode'] ?? $recipient['postal_code'] ?? $rawRecip['postal_code'] ?? $rawRecip['zipcode'] ?? '');
+
+            $recipientProvince = (string) ($recipient['province'] ?? $recipient['state'] ?? $recipient['region'] ?? $rawRecip['region'] ?? $rawRecip['state'] ?? '');
+            $recipientCity = (string) ($recipient['city'] ?? $rawRecip['city'] ?? '');
+            $recipientDistrict = (string) ($recipient['district'] ?? $rawRecip['district'] ?? '');
+            $recipientVillage = (string) ($recipient['village'] ?? $rawRecip['village'] ?? '');
+
+            foreach ((array) ($rawRecip['district_info'] ?? []) as $di) {
+                $lvl = strtoupper((string) ($di['address_level'] ?? ''));
+                $lvlName = strtolower((string) ($di['address_level_name'] ?? ''));
+                $val = (string) ($di['address_name'] ?? '');
+                if ($val === '') {
+                    continue;
+                }
+                if (($lvl === 'L1' || str_contains($lvlName, 'province') || str_contains($lvlName, 'state')) && $recipientProvince === '') {
+                    $recipientProvince = $val;
+                } elseif (($lvl === 'L2' || str_contains($lvlName, 'city') || str_contains($lvlName, 'regency')) && $recipientCity === '') {
+                    $recipientCity = $val;
+                } elseif (($lvl === 'L3' || str_contains($lvlName, 'district')) && $recipientDistrict === '') {
+                    $recipientDistrict = $val;
+                } elseif (($lvl === 'L4' || str_contains($lvlName, 'village') || str_contains($lvlName, 'town')) && $recipientVillage === '') {
+                    $recipientVillage = $val;
+                }
             }
-            if (empty($recipientPhone) && isset($rawPayload['recipient_address']['phone'])) {
-                $recipientPhone = (string) $rawPayload['recipient_address']['phone'];
-            }
-            if (empty($recipientAddress) && isset($rawPayload['recipient_address']['full_address'])) {
-                $recipientAddress = (string) $rawPayload['recipient_address']['full_address'];
-            }
-            if (empty($recipientCity) && isset($rawPayload['recipient_address']['city'])) {
-                $recipientCity = (string) $rawPayload['recipient_address']['city'];
-            }
-            if (empty($recipientProvince) && isset($rawPayload['recipient_address']['region'])) {
-                $recipientProvince = (string) $rawPayload['recipient_address']['region'];
+
+            // Jika address masih diawali "Indonesia, Provinsi, Kota...", bersihkan prefix wilayah agar Detail Address rapi
+            if ($recipientAddress !== '' && str_starts_with($recipientAddress, 'Indonesia,')) {
+                $parts = array_map('trim', explode(',', $recipientAddress));
+                if (count($parts) > 5) {
+                    $recipientAddress = implode(', ', array_slice($parts, 5));
+                }
             }
 
             $fmtTime = static function ($time): string {
@@ -932,7 +946,25 @@ class TiktokOrderController extends Controller
             $shippingPlatformDisc = (string) round((float) ($paymentPayload['shipping_fee_platform_discount'] ?? 0));
 
             $orderAmount = (string) round((float) $order->total_amount);
-            $packageId = (string) ($order->package_number ?: ($rawPayload['package_list'][0]['id'] ?? ('PKG-' . $order->order_sn)));
+
+            // Ambil Package ID numerik asli TikTok (prioritaskan packages / package_list / line_items sebelum fallback PKG-)
+            $pkgJson = is_array($order->package_list_json) ? $order->package_list_json : [];
+            $rawPackages = ! empty($rawPayload['packages']) ? $rawPayload['packages'] : ($rawPayload['package_list'] ?? $pkgJson);
+            $realPackageId = (string) (
+                $rawPackages[0]['package_id']
+                ?? $rawPackages[0]['id']
+                ?? $rawPayload['line_items'][0]['package_id']
+                ?? $pkgJson[0]['package_id']
+                ?? $pkgJson[0]['id']
+                ?? ''
+            );
+            $storedPkgNo = (string) ($order->package_number ?? '');
+            $packageId = $realPackageId !== '' && ! str_starts_with($realPackageId, 'PKG-')
+                ? $realPackageId
+                : ($storedPkgNo !== '' && ! str_starts_with($storedPkgNo, 'PKG-')
+                    ? $storedPkgNo
+                    : ($storedPkgNo !== '' ? $storedPkgNo : ('PKG-' . $order->order_sn)));
+
             $carrierName = (string) ($order->shipping_carrier ?: ($rawPayload['shipping_provider'] ?? 'J&T Express'));
             $deliveryOption = (string) ($rawPayload['delivery_option_name'] ?? 'Pengiriman standar');
             $buyerUsername = (string) ($order->buyer_username ?: ($rawPayload['buyer_email'] ?? ''));
@@ -1008,7 +1040,7 @@ class TiktokOrderController extends Controller
                     $recipientDistrict,
                     $recipientVillage,
                     $recipientAddress,
-                    (string) ($recipient['address_line2'] ?? ''),
+                    $recipientAddress2,
                     $paymentMethod,
                     (string) round($weightKg, 2),
                     (string) ($item['category'] ?? 'Trainer'),
@@ -1018,8 +1050,8 @@ class TiktokOrderController extends Controller
                     'Unchecked',
                     '',
                     '',
-                    (string) ($rawPayload['order_channel'] ?? 'Product cards'),
-                    (string) ($item['creator_handle'] ?? $rawPayload['creator_handle'] ?? ''),
+                    (string) ($rawPayload['order_channel'] ?? $item['order_channel'] ?? 'Product cards'),
+                    (string) ($item['creator_handle'] ?? $item['creator_username'] ?? $rawPayload['creator_handle'] ?? $rawPayload['creator_username'] ?? ''),
                 ];
             }
         }

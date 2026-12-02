@@ -504,17 +504,45 @@ class TiktokSyncService
                     }
 
                     $recip = $order['recipient_address'] ?? [];
-                    $pkgList = $order['package_list'] ?? [];
+                    $distInfo = is_array($recip['district_info'] ?? null) ? $recip['district_info'] : [];
+                    $provName = $recip['region'] ?? $recip['state'] ?? null;
+                    $cityName = $recip['city'] ?? null;
+                    $distName = $recip['district'] ?? null;
+                    $villName = $recip['village'] ?? null;
+                    foreach ($distInfo as $di) {
+                        $lvl = strtoupper((string) ($di['address_level'] ?? ''));
+                        $lvlName = strtolower((string) ($di['address_level_name'] ?? ''));
+                        $val = $di['address_name'] ?? null;
+                        if (! $val) {
+                            continue;
+                        }
+                        if ($lvl === 'L1' || str_contains($lvlName, 'province') || str_contains($lvlName, 'state')) {
+                            $provName = $provName ?: $val;
+                        } elseif ($lvl === 'L2' || str_contains($lvlName, 'city') || str_contains($lvlName, 'regency')) {
+                            $cityName = $cityName ?: $val;
+                        } elseif ($lvl === 'L3' || str_contains($lvlName, 'district')) {
+                            $distName = $distName ?: $val;
+                        } elseif ($lvl === 'L4' || str_contains($lvlName, 'village') || str_contains($lvlName, 'town')) {
+                            $villName = $villName ?: $val;
+                        }
+                    }
+
+                    $pkgList = ! empty($order['package_list']) ? $order['package_list'] : ($order['packages'] ?? []);
                     $firstPkg = $pkgList[0] ?? [];
-                    $packageId = $firstPkg['package_id'] ?? $firstPkg['id'] ?? null;
+                    $packageId = $firstPkg['package_id']
+                        ?? $firstPkg['id']
+                        ?? ($lineItems[0]['package_id'] ?? null);
                     if (empty($packageId) || str_starts_with((string) $packageId, 'PKG-')) {
-                        $packageId = ! empty($firstPkg['package_id']) ? (string) $firstPkg['package_id'] : 'PKG-' . $orderId;
+                        $packageId = 'PKG-' . $orderId;
+                    } else {
+                        $packageId = (string) $packageId;
                     }
                     $shippingCarrier = $order['shipping_provider']
                         ?? $order['delivery_option_name']
                         ?? ($firstPkg['shipping_provider_name'] ?? 'J&T Express');
                     $trackingNumber = $order['tracking_number']
-                        ?? ($firstPkg['tracking_number'] ?? null);
+                        ?? ($firstPkg['tracking_number'] ?? null)
+                        ?? ($firstPkg['tracking_id'] ?? null);
 
                     $mappedStatus = strtoupper($statusRaw) ?: 'AWAITING_SHIPMENT';
                     if (! empty($trackingNumber) && in_array($mappedStatus, ['AWAITING_SHIPMENT', 'READY_TO_SHIP'], true)) {
@@ -537,11 +565,15 @@ class TiktokSyncService
                             'buyer_username'         => $order['buyer_email'] ?? $recip['name'] ?? $order['buyer_uid'] ?? null,
                             'buyer_note'             => $order['buyer_message'] ?? null,
                             'recipient_data'         => [
-                                'name'         => $recip['name'] ?? null,
-                                'phone'        => $recip['phone'] ?? null,
-                                'full_address' => $recip['full_address'] ?? $recip['address_detail'] ?? null,
-                                'city'         => $recip['city'] ?? null,
-                                'province'     => $recip['region'] ?? $recip['state'] ?? null,
+                                'name'           => $recip['name'] ?? null,
+                                'phone'          => $recip['phone'] ?? null,
+                                'full_address'   => $recip['address_detail'] ?? $recip['address_line1'] ?? $recip['full_address'] ?? null,
+                                'address_line2'  => $recip['address_line2'] ?? null,
+                                'city'           => $cityName,
+                                'province'       => $provName,
+                                'district'       => $distName,
+                                'village'        => $villName,
+                                'zipcode'        => $recip['postal_code'] ?? $recip['zipcode'] ?? null,
                             ],
                             'items_json'             => $orderItemsJson,
                             'package_list_json'      => $pkgList,
@@ -781,14 +813,14 @@ class TiktokSyncService
                 $paymentMethod = 'COD (Bayar di Tempat)';
             }
 
-            $pkgList = $order['package_list'] ?? [];
+            $pkgList = ! empty($order['package_list']) ? $order['package_list'] : ($order['packages'] ?? []);
             $firstPkg = $pkgList[0] ?? [];
             $lineItems = $order['line_items'] ?? [];
             $packageId = $firstPkg['package_id'] ?? $firstPkg['id'] ?? ($lineItems[0]['package_id'] ?? null);
             if (empty($packageId) || str_starts_with((string) $packageId, 'PKG-')) {
-                $packageId = ! empty($firstPkg['package_id'])
-                    ? (string) $firstPkg['package_id']
-                    : (! empty($lineItems[0]['package_id']) ? (string) $lineItems[0]['package_id'] : 'PKG-' . $orderId);
+                $packageId = 'PKG-' . $orderId;
+            } else {
+                $packageId = (string) $packageId;
             }
             $shippingCarrier = $order['shipping_provider']
                 ?? $order['delivery_option_name']
