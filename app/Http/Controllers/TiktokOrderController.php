@@ -972,14 +972,34 @@ class TiktokOrderController extends Controller
             $isPreOrder = ! empty($rawPayload['is_pre_order']) ? 'Pre-order' : 'Normal';
             $cancelReturnType = (string) ($rawPayload['cancel_return_type'] ?? '');
 
-            foreach ($items as $item) {
+            $rawLineItems = is_array($rawPayload['line_items'] ?? null) ? $rawPayload['line_items'] : [];
+            $itemCount = count($items);
+            $orderPlatformDisc = (float) ($paymentPayload['platform_discount'] ?? 0);
+            $orderSellerDisc = (float) ($paymentPayload['seller_discount'] ?? 0);
+
+            foreach ($items as $idx => $item) {
+                $rawLi = is_array($rawLineItems[$idx] ?? null) ? $rawLineItems[$idx] : [];
                 $qty = (int) ($item['model_quantity_purchased'] ?? $item['quantity'] ?? 1);
-                $origPrice = (float) ($item['model_original_price'] ?? $item['original_price'] ?? $item['unit_price'] ?? 0);
-                $discPrice = (float) ($item['model_discounted_price'] ?? $item['sale_price'] ?? $origPrice);
+                $origPrice = (float) ($item['model_original_price'] ?? $item['original_price'] ?? $item['unit_price'] ?? $rawLi['original_price'] ?? 0);
+                $discPrice = (float) ($item['model_discounted_price'] ?? $item['sale_price'] ?? $rawLi['sale_price'] ?? $origPrice);
                 $subtotalBefore = $origPrice * $qty;
-                $platformDisc = (float) ($item['platform_discount'] ?? $item['sku_platform_discount'] ?? 0);
-                $sellerDiscount = (float) ($item['seller_discount'] ?? $item['sku_seller_discount'] ?? max(0, ($origPrice - $discPrice) * $qty - $platformDisc));
                 $subtotalAfter = $discPrice * $qty;
+
+                $rawPlatformVal = $item['platform_discount']
+                    ?? $item['sku_platform_discount']
+                    ?? $rawLi['platform_discount']
+                    ?? $rawLi['sku_platform_discount']
+                    ?? ($itemCount === 1 && $orderPlatformDisc > 0 ? $orderPlatformDisc : null);
+                $platformDisc = $rawPlatformVal !== null ? (float) $rawPlatformVal : 0.0;
+
+                $rawSellerVal = $item['seller_discount']
+                    ?? $item['sku_seller_discount']
+                    ?? $rawLi['seller_discount']
+                    ?? $rawLi['sku_seller_discount']
+                    ?? ($itemCount === 1 && $orderSellerDisc > 0 ? $orderSellerDisc : null);
+                $sellerDiscount = $rawSellerVal !== null
+                    ? (float) $rawSellerVal
+                    : max(0.0, $subtotalBefore - $subtotalAfter - $platformDisc);
 
                 $weightKg = isset($item['weight']) ? (float) $item['weight'] : 0.45;
                 if ($weightKg > 10) {

@@ -61,8 +61,7 @@ class TiktokOrderExportTest extends TestCase
                     'quantity'                  => 1,
                     'original_price'            => 500000,
                     'sale_price'                => 184415,
-                    'platform_discount'         => 11771,
-                    'seller_discount'           => 303814,
+                    // Sengaja tidak diisi di items_json untuk menguji pembacaan dari raw_payload.line_items / payment
                 ],
             ],
             'raw_payload'          => json_encode([
@@ -70,6 +69,13 @@ class TiktokOrderExportTest extends TestCase
                 'warehouse_name'       => 'RecordShoes',
                 'order_channel'        => 'Videos',
                 'creator_handle'       => 'vzkidsshope',
+                'line_items'           => [
+                    [
+                        'sku_id'            => '1736802792557348605',
+                        'platform_discount' => '11771',
+                        'seller_discount'   => '303814',
+                    ],
+                ],
                 'packages'             => [
                     ['id' => '1221084097882326211'],
                 ],

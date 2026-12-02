@@ -488,20 +488,7 @@ class TiktokSyncService
             // 1. Simpan atau perbarui ke tabel tiktok_orders (Pesanan Saya TikTok) untuk SEMUA STATUS pesanan
             try {
                 if (class_exists(TiktokOrder::class) && Schema::hasTable('tiktok_orders')) {
-                    $orderItemsJson = [];
-                    foreach ($lineItems as $li) {
-                        $orderItemsJson[] = [
-                            'item_id'                  => $li['product_id'] ?? null,
-                            'item_name'                => $li['product_name'] ?? 'Produk TikTok Shop',
-                            'model_id'                 => $li['sku_id'] ?? null,
-                            'model_name'               => $li['sku_name'] ?? null,
-                            'model_sku'                => $li['seller_sku'] ?? $li['sku_id'] ?? null,
-                            'model_quantity_purchased' => max(1, (int) ($li['quantity'] ?? 1)),
-                            'model_original_price'     => (float) ($li['original_price'] ?? 0),
-                            'model_discounted_price'   => (float) ($li['sale_price'] ?? $li['original_price'] ?? 0),
-                            'image_url'                => $li['sku_image'] ?? $li['product_image'] ?? $li['sku_image_url'] ?? $li['image_url'] ?? $li['main_image_url'] ?? null,
-                        ];
-                    }
+                    $orderItemsJson = $this->buildOrderItemsJson($lineItems);
 
                     $recip = $order['recipient_address'] ?? [];
                     $distInfo = is_array($recip['district_info'] ?? null) ? $recip['district_info'] : [];
@@ -784,20 +771,7 @@ class TiktokSyncService
 
             $order = $orders[0];
             $lineItems = $order['line_items'] ?? [];
-            $orderItemsJson = [];
-            foreach ($lineItems as $li) {
-                $orderItemsJson[] = [
-                    'item_id'                  => $li['product_id'] ?? null,
-                    'item_name'                => $li['product_name'] ?? 'Produk TikTok Shop',
-                    'model_id'                 => $li['sku_id'] ?? null,
-                    'model_name'               => $li['sku_name'] ?? null,
-                    'model_sku'                => $li['seller_sku'] ?? $li['sku_id'] ?? null,
-                    'model_quantity_purchased' => max(1, (int) ($li['quantity'] ?? 1)),
-                    'model_original_price'     => (float) ($li['original_price'] ?? 0),
-                    'model_discounted_price'   => (float) ($li['sale_price'] ?? $li['original_price'] ?? 0),
-                    'image_url'                => $li['sku_image'] ?? $li['product_image'] ?? $li['sku_image_url'] ?? $li['image_url'] ?? $li['main_image_url'] ?? null,
-                ];
-            }
+            $orderItemsJson = $this->buildOrderItemsJson($lineItems);
 
             $payment = $order['payment'] ?? [];
             $productPrice = (float) ($payment['original_total_product_price'] ?? $payment['total_amount'] ?? 0);
@@ -963,6 +937,32 @@ class TiktokSyncService
             Log::warning("TiktokSyncService getOrderTracking error ({$orderId}): " . $e->getMessage());
             return null;
         }
+    }
+
+    /**
+     * Normalisasi line_items TikTok API menjadi struktur items_json (termasuk diskon platform & seller).
+     */
+    private function buildOrderItemsJson(array $lineItems): array
+    {
+        $items = [];
+        foreach ($lineItems as $li) {
+            $items[] = [
+                'item_id'                  => $li['product_id'] ?? null,
+                'item_name'                => $li['product_name'] ?? 'Produk TikTok Shop',
+                'model_id'                 => $li['sku_id'] ?? null,
+                'model_name'               => $li['sku_name'] ?? null,
+                'model_sku'                => $li['seller_sku'] ?? $li['sku_id'] ?? null,
+                'model_quantity_purchased' => max(1, (int) ($li['quantity'] ?? 1)),
+                'model_original_price'     => (float) ($li['original_price'] ?? 0),
+                'model_discounted_price'   => (float) ($li['sale_price'] ?? $li['original_price'] ?? 0),
+                'platform_discount'        => (float) ($li['platform_discount'] ?? 0),
+                'seller_discount'          => (float) ($li['seller_discount'] ?? 0),
+                'package_id'               => $li['package_id'] ?? null,
+                'image_url'                => $li['sku_image'] ?? $li['product_image'] ?? $li['sku_image_url'] ?? $li['image_url'] ?? $li['main_image_url'] ?? null,
+            ];
+        }
+
+        return $items;
     }
 
     /**
