@@ -824,74 +824,6 @@ class TiktokOrderController extends Controller
             'Creator Handle',
         ];
 
-        $descriptions = [
-            'Platform unique order ID.',
-            'Current order status.',
-            '',
-            'The filed to explain the order is in cancellation or in return/refund.',
-            '',
-            'Platform SKU ID.',
-            'Seller sku input by the seller in the product system.',
-            'Platform product name.',
-            'Platform SKU variation',
-            'SKU sold quantity in the order.',
-            'SKU returned quantity in the order.',
-            '1 SKU original price.',
-            'It equals to SKU Unit Original Price * Sku Quantity.',
-            'Total platform discount in this SKU ID.',
-            'Total seller discount in this SKU ID.',
-            'It equals SKU Subtotal Before Discount - SKU Platform Discount - SKU Seller Discount.',
-            'It equals to Original Shipping Fee - Shipping Fee Seller Discount - Shipping Fee Platform Discount.',
-            "The order's original shipping fee.",
-            "The order's  shipping fee discount from the seller.",
-            "The order's  shipping fee discount from the platform.",
-            'Shipping fee as a part of Horizon + Program, paid by buyer to logistic provider to fulfill order outside Java island',
-            'Total distance fee for Horizon+ Program. Only applicable for ID market',
-            'Order total refund amount of all returned SKUs.',
-            'The discount provided by a third-party payment platform, which the buyer used to place the order.',
-            '',
-            '',
-            '',
-            '',
-            'Order total amount paid by the buyer.',
-            'Order created time.',
-            'Order paid time.',
-            "The time when the seller clicks 'arrange shipment'.",
-            'The time when the order status changes to In Transit.',
-            'The time when the order status changes to Delivered.',
-            'The time when the order status changes to Cancelled.',
-            'The order is cancelled by whom.',
-            'The order cancel reason.',
-            '',
-            '',
-            "The order's tracking number.",
-            "The order's delivery option.",
-            "The order's shipping provider name.",
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            "The order's payment method.",
-            '',
-            "SKU's product category.",
-            "The order's Package ID",
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-        ];
-
         $rows = [];
         foreach ($orders as $order) {
             $items = is_array($order->items_json) ? $order->items_json : [];
@@ -985,19 +917,28 @@ class TiktokOrderController extends Controller
                 ? 'Bayar di tempat'
                 : ($order->payment_method ?: ($rawPayload['payment_method_name'] ?? 'Online Payment'));
 
-            $shippingFee = (string) round((float) ($order->estimated_shipping_fee ?: ($rawPayload['shipping_fee'] ?? 9000)));
+            $paymentPayload = is_array($rawPayload['payment'] ?? null) ? $rawPayload['payment'] : [];
+            $shippingFeeAfterDisc = (string) round((float) ($paymentPayload['shipping_fee'] ?? $order->estimated_shipping_fee ?? 0));
+            $origShippingFee = (string) round((float) ($paymentPayload['original_shipping_fee'] ?? $order->estimated_shipping_fee ?? 0));
+            $shippingSellerDisc = (string) round((float) ($paymentPayload['shipping_fee_seller_discount'] ?? 0));
+            $shippingPlatformDisc = (string) round((float) ($paymentPayload['shipping_fee_platform_discount'] ?? 0));
+
             $orderAmount = (string) round((float) $order->total_amount);
             $packageId = (string) ($order->package_number ?: ($rawPayload['package_list'][0]['id'] ?? ('PKG-' . $order->order_sn)));
             $carrierName = (string) ($order->shipping_carrier ?: ($rawPayload['shipping_provider'] ?? 'J&T Express'));
-            $deliveryOption = (string) ($rawPayload['delivery_option_name'] ?? 'Pengiriman besok sampai');
+            $deliveryOption = (string) ($rawPayload['delivery_option_name'] ?? 'Pengiriman standar');
             $buyerUsername = (string) ($order->buyer_username ?: ($rawPayload['buyer_email'] ?? ''));
+            $warehouseName = (string) ($rawPayload['warehouse_name'] ?? ($account->account_name ?: 'RecordShoes'));
+            $isPreOrder = ! empty($rawPayload['is_pre_order']) ? 'Pre-order' : 'Normal';
+            $cancelReturnType = (string) ($rawPayload['cancel_return_type'] ?? '');
 
             foreach ($items as $item) {
                 $qty = (int) ($item['model_quantity_purchased'] ?? $item['quantity'] ?? 1);
                 $origPrice = (float) ($item['model_original_price'] ?? $item['original_price'] ?? $item['unit_price'] ?? 0);
                 $discPrice = (float) ($item['model_discounted_price'] ?? $item['sale_price'] ?? $origPrice);
                 $subtotalBefore = $origPrice * $qty;
-                $sellerDiscount = max(0, ($origPrice - $discPrice) * $qty);
+                $platformDisc = (float) ($item['platform_discount'] ?? $item['sku_platform_discount'] ?? 0);
+                $sellerDiscount = (float) ($item['seller_discount'] ?? $item['sku_seller_discount'] ?? max(0, ($origPrice - $discPrice) * $qty - $platformDisc));
                 $subtotalAfter = $discPrice * $qty;
 
                 $weightKg = isset($item['weight']) ? (float) $item['weight'] : 0.45;
@@ -1009,23 +950,23 @@ class TiktokOrderController extends Controller
                     (string) $order->order_sn,
                     $statusLabel,
                     $substatusLabel,
-                    '',
-                    'Normal',
+                    $cancelReturnType,
+                    $isPreOrder,
                     (string) ($item['model_id'] ?? $item['sku_id'] ?? ''),
                     (string) ($item['model_sku'] ?? $item['seller_sku'] ?? ''),
                     (string) ($item['item_name'] ?? $item['product_name'] ?? ''),
                     (string) ($item['model_name'] ?? $item['variation'] ?? ''),
                     (string) $qty,
-                    '0',
+                    (string) ($item['return_quantity'] ?? '0'),
                     (string) round($origPrice),
                     (string) round($subtotalBefore),
-                    '0',
+                    (string) round($platformDisc),
                     (string) round($sellerDiscount),
                     (string) round($subtotalAfter),
-                    $shippingFee,
-                    $shippingFee,
-                    '0',
-                    '0',
+                    $shippingFeeAfterDisc,
+                    $origShippingFee,
+                    $shippingSellerDisc,
+                    $shippingPlatformDisc,
                     '0',
                     '0',
                     '',
@@ -1044,7 +985,7 @@ class TiktokOrderController extends Controller
                     (string) ($order->cancel_by ?? ''),
                     (string) ($order->cancel_reason ?? $order->buyer_cancel_reason ?? ''),
                     'Fulfillment by seller',
-                    'RecordShoes',
+                    $warehouseName,
                     (string) ($order->tracking_number ?? ''),
                     $deliveryOption,
                     $carrierName,
@@ -1059,18 +1000,18 @@ class TiktokOrderController extends Controller
                     $recipientDistrict,
                     $recipientVillage,
                     $recipientAddress,
-                    '',
+                    (string) ($recipient['address_line2'] ?? ''),
                     $paymentMethod,
                     (string) round($weightKg, 2),
                     (string) ($item['category'] ?? 'Trainer'),
                     $packageId,
-                    'Aplikasi TikTok',
-                    '',
+                    (string) ($rawPayload['purchase_channel'] ?? 'Aplikasi TikTok'),
+                    (string) ($rawPayload['seller_note'] ?? ''),
                     'Unchecked',
                     '',
                     '',
-                    'Product cards',
-                    '',
+                    (string) ($rawPayload['order_channel'] ?? 'Product cards'),
+                    (string) ($item['creator_handle'] ?? $rawPayload['creator_handle'] ?? ''),
                 ];
             }
         }
@@ -1088,9 +1029,8 @@ class TiktokOrderController extends Controller
 
         return response()->json([
             'file_name'    => $fileName,
-            'sheet_name'   => 'OrderSKUList',
+            'sheet_name'   => 'OrderSKUList -',
             'headers'      => $headers,
-            'descriptions' => $descriptions,
             'rows'         => $rows,
             'total_rows'   => count($rows),
             'total_orders' => count($orders),

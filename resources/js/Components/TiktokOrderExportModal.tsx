@@ -19,6 +19,33 @@ function formatDateInput(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatRupiahPlain(val: string | number): string {
+  const num = Number(val) || 0;
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(num);
+}
+
+interface ExportApiPayload {
+  file_name?: string;
+  sheet_name?: string;
+  headers: string[];
+  rows: string[][];
+  total_rows: number;
+  total_orders: number;
+}
+
 export default function TiktokOrderExportModal({
   show,
   onClose,
@@ -46,6 +73,7 @@ export default function TiktokOrderExportModal({
   const [carrier, setCarrier] = useState<string>('all');
   const [dateType, setDateType] = useState<'created' | 'ship_by' | 'arranged'>('created');
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isPrinting, setIsPrinting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const handlePresetSelect = (p: DatePreset) => {
@@ -66,43 +94,62 @@ export default function TiktokOrderExportModal({
     }
   };
 
+  const fetchExportData = async (): Promise<ExportApiPayload | null> => {
+    const params = new URLSearchParams({
+      tab: statusTab,
+      courier: carrier,
+      date_type: dateType,
+      date_from: dateFrom,
+      date_to: dateTo,
+    });
+
+    const res = await fetch(`/tiktok-orders/export-data?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+    });
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.error || 'Gagal mengambil data pesanan dari server.');
+    }
+
+    const data: ExportApiPayload = await res.json();
+    if (!data.rows || data.rows.length === 0) {
+      setError('Tidak ada data pesanan yang ditemukan pada filter dan rentang tanggal ini.');
+      return null;
+    }
+
+    return data;
+  };
+
   const handleDownload = async () => {
     setIsExporting(true);
     setError(null);
 
     try {
-      const params = new URLSearchParams({
-        tab: statusTab,
-        courier: carrier,
-        date_type: dateType,
-        date_from: dateFrom,
-        date_to: dateTo,
-      });
-
-      const res = await fetch(`/tiktok-orders/export-data?${params.toString()}`, {
-        headers: { Accept: 'application/json' },
-        credentials: 'same-origin',
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || 'Gagal mengambil data pesanan dari server.');
-      }
-
-      const data = await res.json();
-
-      if (!data.rows || data.rows.length === 0) {
-        setError('Tidak ada data pesanan yang ditemukan pada filter dan rentang tanggal ini.');
-        setIsExporting(false);
+      const data = await fetchExportData();
+      if (!data) {
         return;
       }
 
-      // 1. Bangun workbook Excel persis TikTok Seller Center (sheet: OrderSKUList dengan row 0 headers & row 1 descriptions)
+      // 1. Bangun workbook Excel persis TikTok Seller Center (Sheet: 'OrderSKUList -', langsung header + rows)
       const wb = XLSX.utils.book_new();
-
-      const sheetData = [data.headers, data.descriptions, ...data.rows];
+      const sheetData = [data.headers, ...data.rows];
       const wsOrderSKU = XLSX.utils.aoa_to_sheet(sheetData);
-      XLSX.utils.book_append_sheet(wb, wsOrderSKU, 'OrderSKUList');
+
+      // Pastikan kolom ID panjang tetap terbaca teks di Excel (Order ID, SKU ID, Tracking ID, Package ID)
+      const textColIndices = [0, 5, 39, 57];
+      for (let r = 1; r < sheetData.length; r++) {
+        for (const c of textColIndices) {
+          const addr = XLSX.utils.encode_cell({ r, c });
+          if (wsOrderSKU[addr]) {
+            wsOrderSKU[addr].t = 's';
+            wsOrderSKU[addr].z = '@';
+          }
+        }
+      }
+
+      XLSX.utils.book_append_sheet(wb, wsOrderSKU, data.sheet_name || 'OrderSKUList -');
 
       // 2. Tulis workbook ke Blob format .xlsx
       const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -157,6 +204,151 @@ export default function TiktokOrderExportModal({
     }
   };
 
+  const handlePrint = async () => {
+    setIsPrinting(true);
+    setError(null);
+
+    try {
+      const data = await fetchExportData();
+      if (!data) {
+        return;
+      }
+
+      const printWin = window.open('', '_blank', 'width=1180,height=820');
+      if (!printWin) {
+        setError('Pop-up diblokir browser. Izinkan pop-up untuk mencetak daftar pesanan TikTok.');
+        return;
+      }
+
+      const totalQty = data.rows.reduce((sum, row) => sum + (parseInt(row[9] || '0', 10) || 0), 0);
+      const tableRowsHtml = data.rows
+        .map((r, idx) => {
+          const orderId = escapeHtml(r[0]);
+          const status = escapeHtml(r[1]);
+          const substatus = escapeHtml(r[2]);
+          const sellerSku = escapeHtml(r[6]);
+          const productName = escapeHtml(r[7]);
+          const variation = escapeHtml(r[8]);
+          const qty = escapeHtml(r[9] || '1');
+          const amount = formatRupiahPlain(r[28] || r[15] || '0');
+          const createdTime = escapeHtml(r[29]);
+          const rtsTime = escapeHtml(r[31]);
+          const trackingId = escapeHtml(r[39] || '-');
+          const deliveryOpt = escapeHtml(r[40]);
+          const carrierName = escapeHtml(r[41] || '-');
+          const buyerUser = escapeHtml(r[43]);
+          const recipient = escapeHtml(r[44]);
+          const city = escapeHtml(r[49]);
+          const payment = escapeHtml(r[54]);
+
+          return `
+            <tr>
+              <td class="num">${idx + 1}</td>
+              <td>
+                <div class="mono bold">${orderId}</div>
+                <div class="muted">${createdTime}${rtsTime ? ` · RTS: ${rtsTime}` : ''}</div>
+              </td>
+              <td>
+                <span class="badge">${status}</span>
+                ${substatus ? `<div class="muted">${substatus}</div>` : ''}
+              </td>
+              <td>
+                <div class="bold">${productName}</div>
+                <div class="meta">SKU: <span class="mono">${sellerSku || '-'}</span>${variation ? ` · ${variation}` : ''}</div>
+              </td>
+              <td class="num bold">${qty}</td>
+              <td>
+                <div class="bold">${carrierName}</div>
+                <div class="mono meta">${trackingId}</div>
+                ${deliveryOpt ? `<div class="muted">${deliveryOpt}</div>` : ''}
+              </td>
+              <td>
+                <div class="bold">${recipient || buyerUser || '-'}</div>
+                <div class="muted">${city || '-'}</div>
+              </td>
+              <td class="num">
+                <div class="bold">${amount}</div>
+                <div class="muted">${payment || '-'}</div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Daftar Pesanan TikTok Shop (${escapeHtml(dateFrom)} s/d ${escapeHtml(dateTo)})</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 14px; font-size: 11px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0B132B; padding-bottom: 10px; margin-bottom: 12px; }
+    .title { font-size: 16px; font-weight: 800; color: #0B132B; margin: 0; }
+    .subtitle { font-size: 11px; color: #475569; margin-top: 3px; }
+    .stats { text-align: right; font-size: 11px; color: #334155; }
+    .stats strong { color: #0B132B; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { background: #f1f5f9; color: #334155; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; text-align: left; padding: 7px 8px; border: 1px solid #cbd5e1; }
+    td { padding: 6px 8px; border: 1px solid #e2e8f0; vertical-align: top; }
+    tr:nth-child(even) td { background: #fafafa; }
+    .num { text-align: right; white-space: nowrap; }
+    .bold { font-weight: 700; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; }
+    .meta { font-size: 10px; color: #334155; margin-top: 2px; }
+    .muted { font-size: 9.5px; color: #64748b; margin-top: 2px; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; background: #fff1f2; color: #be123c; font-weight: 700; font-size: 10px; border: 1px solid #fecdd3; }
+    @media print {
+      body { padding: 0; }
+      .no-print { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1 class="title">TikTok Shop — Daftar Pesanan (OrderSKUList)</h1>
+      <div class="subtitle">Periode: <strong>${escapeHtml(dateFrom)}</strong> s/d <strong>${escapeHtml(dateTo)}</strong> · Status: <strong>${escapeHtml(statusTab)}</strong> · Kurir: <strong>${escapeHtml(carrier)}</strong></div>
+    </div>
+    <div class="stats">
+      <div>Total Pesanan: <strong>${data.total_orders}</strong> · Total Baris SKU: <strong>${data.total_rows}</strong> · Total Qty: <strong>${totalQty} pcs</strong></div>
+      <div class="muted">Dicetak: ${escapeHtml(new Date().toLocaleString('id-ID'))}</div>
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th class="num" style="width:28px;">No</th>
+        <th style="width:155px;">Order ID & Waktu</th>
+        <th style="width:110px;">Status</th>
+        <th>Produk, Variasi & Seller SKU</th>
+        <th class="num" style="width:36px;">Qty</th>
+        <th style="width:140px;">Kurir & Tracking ID</th>
+        <th style="width:130px;">Penerima & Kota</th>
+        <th class="num" style="width:105px;">Total & Bayar</th>
+      </tr>
+    </thead>
+    <tbody>${tableRowsHtml}</tbody>
+  </table>
+  <script>
+    window.onload = function () {
+      setTimeout(function () { window.print(); }, 250);
+    };
+  </script>
+</body>
+</html>`;
+
+      printWin.document.open();
+      printWin.document.write(html);
+      printWin.document.close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat menyiapkan halaman cetak.');
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
   return (
     <Modal show={show} onClose={onClose} title="Export Pesanan TikTok" maxWidth="xl">
       <div className="flex flex-col bg-white">
@@ -180,10 +372,10 @@ export default function TiktokOrderExportModal({
           </div>
           <div>
             <p className="text-xs font-bold text-slate-800">
-              Format Resmi TikTok Seller Center (65 Kolom · Sheet: OrderSKUList)
+              Format Resmi TikTok Seller Center (65 Kolom · Sheet: OrderSKUList -)
             </p>
             <p className="text-[11px] text-slate-500">
-              File hasil download sesuai dengan format asli TikTok Shop untuk proses cutoff dan arsip.
+              Format Excel sama persis dengan file download TikTok Shop, atau cetak langsung daftar pesanan siap print.
             </p>
           </div>
         </div>
@@ -359,7 +551,7 @@ export default function TiktokOrderExportModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={isExporting}
+              disabled={isExporting || isPrinting}
               onClick={onClose}
               className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50"
             >
@@ -367,7 +559,29 @@ export default function TiktokOrderExportModal({
             </button>
             <button
               type="button"
-              disabled={isExporting}
+              disabled={isExporting || isPrinting}
+              onClick={handlePrint}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 shadow-xs transition-all hover:bg-slate-50 disabled:opacity-50"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={2}
+                stroke="currentColor"
+                className="h-4 w-4 text-slate-700"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5zm-3 0h.008v.008H15V10.5z"
+                />
+              </svg>
+              <span>{isPrinting ? 'Menyiapkan Print...' : 'Print Daftar'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExporting || isPrinting}
               onClick={handleDownload}
               className="inline-flex items-center gap-2 rounded-xl bg-[#0B132B] px-5 py-2 text-xs font-bold text-white shadow-sm transition-all hover:bg-slate-800 disabled:opacity-50"
             >
