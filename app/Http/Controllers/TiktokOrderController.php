@@ -686,6 +686,8 @@ class TiktokOrderController extends Controller
 
         $subTab = strtolower(trim((string) $request->input('sub_tab', 'all')));
         $orderType = strtolower(trim((string) $request->input('order_type', 'all')));
+        $printStatus = strtolower(trim((string) $request->input('print_status', 'all')));
+        $logisticsStatus = strtolower(trim((string) $request->input('logistics_status', 'all')));
         $search = trim((string) $request->input('search', ''));
         $courier = trim((string) $request->input('courier', ''));
         $dateFrom = $this->normalizeDateInput($request->input('date_from'));
@@ -706,6 +708,12 @@ class TiktokOrderController extends Controller
         }
         if ($orderType !== 'all') {
             $query->forOrderType($orderType);
+        }
+        if ($printStatus !== 'all') {
+            $query->forPrintStatus($printStatus);
+        }
+        if ($logisticsStatus !== 'all') {
+            $query->forLogisticsStatus($logisticsStatus);
         }
         if ($courier !== '' && strtolower($courier) !== 'all') {
             $query->where('shipping_carrier', $courier);

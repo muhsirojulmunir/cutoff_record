@@ -3599,12 +3599,14 @@ export default function TiktokOrdersPage({
           document.body
         )}
 
-      {/* Modal Export Pesanan TikTok (Format Resmi Seller Center 65 Kolom) */}
+      {/* Modal Export Pesanan TikTok (Identik Filter TikTok Seller Center) */}
       <TiktokOrderExportModal
         show={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
-        carriers={carriers}
-        currentTab={filters.tab}
+        currentFilters={filters}
+        filteredCount={orders.total}
+        toShipCount={tabCounts.to_ship ?? 0}
+        currentTabCount={tabCounts[filters.tab as keyof typeof tabCounts] ?? orders.total}
         onExportSuccess={() => {
           setExportRefreshKey((k) => k + 1);
           showToast(

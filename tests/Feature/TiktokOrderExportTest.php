@@ -106,5 +106,11 @@ class TiktokOrderExportTest extends TestCase
         $this->assertEquals('JY2430704324', $row[39]);
         $this->assertEquals('Videos', $row[63]);
         $this->assertEquals('vzkidsshope', $row[64]);
+
+        // Pastikan filter print_status ikut diteruskan dari halaman utama ke export-data
+        $this->actingAs($user)
+            ->getJson("/tiktok-orders/export-data?tab=to_ship&print_status=printed&date_from={$today}&date_to={$today}")
+            ->assertOk()
+            ->assertJsonPath('total_orders', 0);
     }
 }
