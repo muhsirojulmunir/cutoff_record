@@ -44,9 +44,9 @@ class CutOffOrderController extends Controller
             unset($filters['management_review']);
         }
 
-        $perPage = (int) ($filters['per_page'] ?? 25);
+        $perPage = (int) ($filters['per_page'] ?? 50);
         if (!in_array($perPage, [15, 25, 50, 100], true)) {
-            $perPage = 25;
+            $perPage = 50;
         }
 
         $orders = CutOffOrder::query()
@@ -56,6 +56,51 @@ class CutOffOrderController extends Controller
             ->orderBy('id', 'desc')
             ->paginate($perPage)
             ->withQueryString();
+
+        // Lengkapi nomor resi kurir & status cetak label (untuk tampilan Resi & Batas Kirim)
+        $pageItems = $orders->getCollection();
+        $pageOrderNumbers = $pageItems->pluck('order_number')->filter()->unique()->values()->all();
+        $trackingMetaMap = [];
+
+        if (! empty($pageOrderNumbers)) {
+            if (Schema::hasTable('shopee_orders')) {
+                $shMeta = DB::table('shopee_orders')
+                    ->whereIn('order_sn', $pageOrderNumbers)
+                    ->get(['order_sn', 'tracking_number', 'label_print_count']);
+                foreach ($shMeta as $row) {
+                    $sn = trim((string) $row->order_sn);
+                    if ($sn !== '') {
+                        $trackingMetaMap[$sn] = [
+                            'tracking_number'   => ! empty($row->tracking_number) ? trim((string) $row->tracking_number) : null,
+                            'label_print_count' => (int) ($row->label_print_count ?? 0),
+                        ];
+                    }
+                }
+            }
+
+            if (Schema::hasTable('tiktok_orders')) {
+                $ttMeta = DB::table('tiktok_orders')
+                    ->whereIn('order_sn', $pageOrderNumbers)
+                    ->get(['order_sn', 'tracking_number', 'label_print_count']);
+                foreach ($ttMeta as $row) {
+                    $sn = trim((string) $row->order_sn);
+                    if ($sn !== '' && ! isset($trackingMetaMap[$sn])) {
+                        $trackingMetaMap[$sn] = [
+                            'tracking_number'   => ! empty($row->tracking_number) ? trim((string) $row->tracking_number) : null,
+                            'label_print_count' => (int) ($row->label_print_count ?? 0),
+                        ];
+                    }
+                }
+            }
+        }
+
+        $orders->getCollection()->transform(static function (CutOffOrder $order) use ($trackingMetaMap) {
+            $meta = $trackingMetaMap[trim((string) $order->order_number)] ?? null;
+            $order->setAttribute('tracking_number', $meta['tracking_number'] ?? null);
+            $order->setAttribute('label_print_count', $meta['label_print_count'] ?? 0);
+
+            return $order;
+        });
 
         // Metrik Ringkasan Utama + Dropdown Filter (di-cache 30 detik & auto-invalidate saat ada perubahan data)
         $todayWib = \Carbon\Carbon::now('Asia/Jakarta');
@@ -123,12 +168,67 @@ class CutOffOrderController extends Controller
             $dailyOrders    = (int) ($dailyStats->total_orders ?? 0);
             $dailyEstIncome = (float) ($dailyStats->total_est_income ?? 0);
 
+            // Hitung jumlah resi unik harian (jika 1 nomor resi dipakai >1 pesanan berbeda, tetap dihitung 1 resi)
+            $dailyOrderNos = CutOffOrder::query()
+                ->onlyProcessed()
+                ->whereDate(DB::raw('COALESCE(processed_at, order_date)'), $targetDailyDate)
+                ->where(function ($q) {
+                    $q->whereNull('order_status')
+                      ->orWhere(function ($s) {
+                          $s->where('order_status', 'not like', '%Batal%')
+                            ->where('order_status', 'not like', '%Cancel%')
+                            ->where('order_status', 'not like', '%RJ%')
+                            ->where('order_status', 'not like', '%Retur%');
+                      });
+                })
+                ->pluck('order_number')
+                ->map(static fn ($sn) => trim((string) $sn))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $dailyTrackingByOrder = [];
+            if (! empty($dailyOrderNos)) {
+                if (Schema::hasTable('shopee_orders')) {
+                    $rows = DB::table('shopee_orders')
+                        ->whereIn('order_sn', $dailyOrderNos)
+                        ->whereNotNull('tracking_number')
+                        ->where('tracking_number', '!=', '')
+                        ->pluck('tracking_number', 'order_sn');
+                    foreach ($rows as $sn => $tn) {
+                        $dailyTrackingByOrder[trim((string) $sn)] = strtoupper(trim((string) $tn));
+                    }
+                }
+                if (Schema::hasTable('tiktok_orders')) {
+                    $rows = DB::table('tiktok_orders')
+                        ->whereIn('order_sn', $dailyOrderNos)
+                        ->whereNotNull('tracking_number')
+                        ->where('tracking_number', '!=', '')
+                        ->pluck('tracking_number', 'order_sn');
+                    foreach ($rows as $sn => $tn) {
+                        $snKey = trim((string) $sn);
+                        if (! isset($dailyTrackingByOrder[$snKey])) {
+                            $dailyTrackingByOrder[$snKey] = strtoupper(trim((string) $tn));
+                        }
+                    }
+                }
+            }
+
+            $uniqueResiKeys = [];
+            foreach ($dailyOrderNos as $sn) {
+                $resiKey = $dailyTrackingByOrder[$sn] ?? strtoupper($sn);
+                $uniqueResiKeys[$resiKey] = true;
+            }
+            $dailyUniqueResis = count($uniqueResiKeys);
+
             $summary = [
-                'total_orders'      => (int) ($rawSummary->total_orders ?? 0),
-                'total_items_qty'   => (int) ($rawSummary->total_items_qty ?? 0),
-                'daily_products'    => $dailyProducts,
-                'daily_orders'      => $dailyOrders,
-                'daily_est_income'  => $dailyEstIncome,
+                'total_orders'       => (int) ($rawSummary->total_orders ?? 0),
+                'total_items_qty'    => (int) ($rawSummary->total_items_qty ?? 0),
+                'daily_products'     => $dailyProducts,
+                'daily_orders'       => $dailyOrders,
+                'daily_unique_resis' => $dailyUniqueResis,
+                'daily_est_income'   => $dailyEstIncome,
                 'daily_date_label'  => $dailyDateLabel,
                 'total_rj'          => (int) ($rawSummary->total_rj ?? 0),
                 'total_has_dpp'     => (int) ($rawSummary->total_has_dpp ?? 0),
@@ -202,7 +302,7 @@ class CutOffOrderController extends Controller
         } else {
             try {
                 $overview = \Illuminate\Support\Facades\Cache::store('file')->remember(
-                    "cut_off_overview_v6_{$cacheVer}_{$todayStart}",
+                    "cut_off_overview_v7_{$cacheVer}_{$todayStart}",
                     30,
                     $computeOverview
                 );

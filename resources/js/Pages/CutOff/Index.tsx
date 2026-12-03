@@ -11,6 +11,8 @@ interface CutOffOrder {
   order_date: string | null;
   processed_at?: string | null;
   ship_by_date?: string | null;
+  tracking_number?: string | null;
+  label_print_count?: number;
   channel: string;
   order_number: string;
   jl_number: string | null;
@@ -143,6 +145,7 @@ interface Props {
     total_orders: number;
     daily_products: number;
     daily_orders: number;
+    daily_unique_resis?: number;
     daily_est_income?: number;
     daily_date_label: string;
     total_rj: number;
@@ -259,6 +262,61 @@ function formatDate(dateStr: string | null | undefined): string {
   const d = new Date(ms);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   return `${d.getDate()} ${months[d.getMonth()] || ''} ${d.getFullYear()}`;
+}
+
+function getShipByMeta(
+  shipByDate: string | null | undefined,
+  nowMs: number,
+  isDoneOrCancelled: boolean
+): { prefix: string; text: string; badgeClass: string } | null {
+  if (!shipByDate) return null;
+  const ms = parseDateToMs(shipByDate);
+  if (!ms) return null;
+  const d = new Date(ms);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const text = `${d.getDate()} ${months[d.getMonth()] || ''} · ${hh}:${mm}`;
+
+  if (isDoneOrCancelled) {
+    return { prefix: 'Batas', text, badgeClass: 'bg-slate-100 text-slate-500 border-slate-200' };
+  }
+
+  const diffMs = ms - nowMs;
+  if (diffMs < 0) {
+    return { prefix: 'Terlambat', text, badgeClass: 'bg-rose-50 text-rose-700 border-rose-200 font-bold' };
+  }
+  if (diffMs <= 24 * 3600 * 1000) {
+    return { prefix: 'Segera', text, badgeClass: 'bg-amber-50 text-amber-800 border-amber-300 font-bold' };
+  }
+  return { prefix: 'Batas', text, badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
+}
+
+function renderQtyPill(qty: number, emphasizeGudang: boolean) {
+  if (qty > 1) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-extrabold shadow-2xs ${
+          emphasizeGudang ? 'text-sm' : 'text-xs'
+        }`}
+        title={`Perhatian: ${qty} pcs`}
+      >
+        QTY: {qty} PCS
+      </span>
+    );
+  }
+  if (emphasizeGudang) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-300 text-xs font-extrabold">
+        QTY: {qty}
+      </span>
+    );
+  }
+  return (
+    <span>
+      QTY: <strong className="text-slate-900 font-semibold">{qty}</strong>
+    </span>
+  );
 }
 
 function getShippingTier(courier: string | null | undefined): {
@@ -421,6 +479,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     total_orders: 0,
     daily_products: 0,
     daily_orders: 0,
+    daily_unique_resis: 0,
     daily_est_income: 0,
     daily_date_label: '',
     total_rj: 0,
@@ -1697,7 +1756,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             </p>
           </div>
 
-          {/* Card 3: Est. Bersih Hari Ini (Finansial) ATAU Retur Jual (Gudang/Non-Finansial) */}
+          {/* Card 3: Est. Bersih Hari Ini (Finansial) ATAU Jumlah Resi Unik (Gudang/Non-Finansial) */}
           {canViewFinancial ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
               <div className="flex items-center justify-between gap-2">
@@ -1718,15 +1777,23 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           ) : (
             <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Retur Jual</span>
-                <span className="p-1.5 sm:p-2 bg-amber-50 text-amber-600 rounded-xl shrink-0">
+                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Jumlah Resi</span>
+                <span className="p-1.5 sm:p-2 bg-blue-50 text-blue-700 rounded-xl shrink-0">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 sm:w-4 sm:h-4">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 013.75 9.375v-4.5zM3.75 14.625c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5a1.125 1.125 0 01-1.125-1.125v-4.5zM13.5 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 0113.5 9.375v-4.5z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 6.75h.75v.75h-.75v-.75zM6.75 16.5h.75v.75h-.75v-.75zM16.5 6.75h.75v.75h-.75v-.75zM13.5 13.5h.75v.75h-.75v-.75zM13.5 19.5h.75v.75h-.75v-.75zM19.5 13.5h.75v.75h-.75v-.75zM19.5 19.5h.75v.75h-.75v-.75zM16.5 16.5h.75v.75h-.75v-.75z" />
                   </svg>
                 </span>
               </div>
-              <p className="text-lg sm:text-2xl font-extrabold text-amber-600 mt-2 sm:mt-3">{safeSummary.total_rj.toLocaleString('id-ID')}</p>
-              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">Pesanan retur</p>
+              <div className="mt-2 sm:mt-3 flex items-baseline gap-1.5">
+                <p className="text-lg sm:text-2xl font-extrabold text-blue-700">
+                  {(safeSummary.daily_unique_resis ?? safeSummary.daily_orders ?? 0).toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500">resi</span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">
+                {safeSummary.daily_date_label || 'Hari Ini'} · {safeSummary.daily_orders.toLocaleString('id-ID')} order
+              </p>
             </div>
           )}
 
@@ -2015,12 +2082,19 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             ) : (
               orderList.map((order, index) => {
                 const currentPage = orders?.current_page ?? 1;
-                const perPage = orders?.per_page ?? 25;
+                const perPage = orders?.per_page ?? 50;
                 const rowNumber = (currentPage - 1) * perPage + index + 1;
                 const shippingTier = getShippingTier(order.shipping_courier);
                 const displayDate = order.processed_at || order.order_date;
                 const orderStatusLower = (order.order_status ?? '').toLowerCase();
                 const isCancelled = orderStatusLower.includes('batal') || orderStatusLower.includes('cancel');
+                const isCompleted = orderStatusLower.includes('selesai') || orderStatusLower.includes('delivered');
+                const isShipped =
+                  orderStatusLower.includes('shipped') ||
+                  orderStatusLower.includes('sedang dikirim') ||
+                  orderStatusLower.includes('dalam pengiriman') ||
+                  (orderStatusLower.includes('dikirim') && !orderStatusLower.includes('perlu') && !orderStatusLower.includes('siap') && !orderStatusLower.includes('belum'));
+                const shipByMeta = getShipByMeta(order.ship_by_date, currentTimeMs, isShipped || isCompleted || isCancelled);
                 const flagMeta = canSeeReview ? getManagementFlagMeta(order.management_flag) : null;
                 const isResolved = Boolean(order.management_resolved_at);
                 const isResolvingThis = resolvingOrderId === order.id;
@@ -2088,7 +2162,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                       </p>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
                         <span className="font-mono truncate">SKU: {order.sku_utama || '—'}</span>
-                        <span>QTY: <strong className="text-slate-900">{order.qty}</strong></span>
+                        {renderQtyPill(order.qty, !canViewFinancial)}
                       </div>
                       {(order.info_gudang || order.sku_pengganti) && (
                         <div className="pt-1 flex flex-wrap gap-1.5 text-[10px]">
@@ -2123,9 +2197,25 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                           </div>
                         </div>
                       ) : (
-                        <span className="text-[11px] font-mono text-slate-500">
-                          {order.jl_number ? `Resi: ${order.jl_number}` : 'Belum Ada Resi'}
-                        </span>
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[11px] font-mono font-bold text-slate-800 truncate select-all">
+                            {order.tracking_number ? `Resi: ${order.tracking_number}` : order.jl_number ? `JL: ${order.jl_number}` : 'Belum Ada Resi'}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className={`px-1.5 py-0.5 rounded border font-semibold ${
+                              (order.label_print_count ?? 0) > 0
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}>
+                              {(order.label_print_count ?? 0) > 0 ? 'Sudah Cetak' : 'Belum Cetak'}
+                            </span>
+                            {shipByMeta && (
+                              <span className={`px-1.5 py-0.5 rounded border ${shipByMeta.badgeClass}`}>
+                                {shipByMeta.prefix}: {shipByMeta.text}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       )}
 
                       {showAksiColumn && (
@@ -2222,7 +2312,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                   {canViewFinancial ? (
                     <th className="py-2.5 px-3">EST Bersih</th>
                   ) : (
-                    <th className="py-2.5 px-3">Kesiapan Kirim</th>
+                    <th className="py-2.5 px-3">Resi &amp; Batas Kirim</th>
                   )}
                   {showAksiColumn && (
                     <th className={`py-2.5 px-2 text-center ${canFlagReview ? 'min-w-[116px]' : 'w-12'} sticky right-0 bg-slate-900 z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)]`}>
@@ -2267,7 +2357,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                 ) : (
                   orderList.map((order, index) => {
                     const currentPage = orders?.current_page ?? 1;
-                    const perPage = orders?.per_page ?? 25;
+                    const perPage = orders?.per_page ?? 50;
                     const rowNumber = (currentPage - 1) * perPage + index + 1;
                     const isOos = order.info_gudang && order.info_gudang.includes('OOS');
                     const isRj = order.order_status && (order.order_status.includes('RJ') || order.order_status.includes('Retur'));
@@ -2292,6 +2382,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                       orderStatusLower.includes('dalam pengiriman') ||
                       (orderStatusLower.includes('dikirim') && !orderStatusLower.includes('perlu') && !orderStatusLower.includes('siap') && !orderStatusLower.includes('belum'));
                     const isPendingInstant = isInstantOrder && !isCancelled && !isCompleted && !isShipped;
+                    const shipByMeta = getShipByMeta(order.ship_by_date, currentTimeMs, isShipped || isCompleted || isCancelled);
                     const flagMeta = canSeeReview ? getManagementFlagMeta(order.management_flag) : null;
 
                     return (
@@ -2452,15 +2543,13 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                                     )}
                                     <span className="text-slate-300">·</span>
                                     <span className="shrink-0">
-                                      QTY: <strong className="text-slate-900 font-semibold">{item.qty}</strong>
+                                      {renderQtyPill(item.qty, !canViewFinancial)}
                                     </span>
                                   </div>
                                 </div>
                               ))}
-                              <div className="pt-1 border-t border-dashed border-slate-200 flex items-center gap-2 text-[11px] text-slate-500">
-                                <span>
-                                  Qty : <strong className="text-slate-900 font-semibold">{order.qty}</strong>
-                                </span>
+                              <div className="pt-1.5 border-t border-dashed border-slate-200 flex items-center gap-2 text-[11px] text-slate-500">
+                                {renderQtyPill(order.qty, !canViewFinancial)}
                                 {order.recheck_qty !== null && (
                                   <span className="text-emerald-600 font-medium">Recheck: {order.recheck_qty}</span>
                                 )}
@@ -2491,8 +2580,8 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                               </div>
 
                               {/* 3. QTY */}
-                              <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                                <span>QTY: <strong className="text-slate-900 font-semibold">{order.qty}</strong></span>
+                              <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500">
+                                {renderQtyPill(order.qty, !canViewFinancial)}
                                 {order.recheck_qty !== null && (
                                   <span className="text-emerald-600 font-medium">Recheck: {order.recheck_qty}</span>
                                 )}
@@ -2657,25 +2746,37 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                         ) : (
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <div className="flex flex-col items-start gap-1">
-                              {order.info_gudang && order.info_gudang.includes('OOS') ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                                  Stok Habis (OOS)
-                                </span>
-                              ) : order.info_gudang && order.info_gudang.includes('SUBSTITUSI') ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                  Substitusi SKU
+                              {order.tracking_number ? (
+                                <span className="font-mono text-[11px] font-bold text-slate-900 select-all" title="No. Resi Ekspedisi">
+                                  {order.tracking_number}
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                  Siap Kirim
+                                <span className="text-[11px] font-medium text-slate-400">Belum Ada Resi</span>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-1">
+                                {(order.label_print_count ?? 0) > 0 ? (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    ✓ Sudah Cetak
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                    Belum Cetak
+                                  </span>
+                                )}
+
+                                {order.jl_number && (
+                                  <span className="text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                                    {order.jl_number}
+                                  </span>
+                                )}
+                              </div>
+
+                              {shipByMeta && (
+                                <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] ${shipByMeta.badgeClass}`}>
+                                  {shipByMeta.prefix}: {shipByMeta.text}
                                 </span>
                               )}
-                              <span className="text-[10px] text-slate-500 font-mono">
-                                {order.jl_number ? `Resi: ${order.jl_number}` : 'Belum Ada Resi'}
-                              </span>
                             </div>
                           </td>
                         )}

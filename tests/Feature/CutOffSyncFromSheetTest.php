@@ -3,15 +3,19 @@
 namespace Tests\Feature;
 
 use App\Models\CutOffOrder;
+use App\Models\Role;
 use App\Models\ShopeeAccount;
 use App\Models\ShopeeOrder;
 use App\Models\ShopeeProduct;
 use App\Models\TiktokAccount;
+use App\Models\User;
 use App\Services\ShopeeOrderService;
 use App\Services\TiktokSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class CutOffSyncFromSheetTest extends TestCase
@@ -478,5 +482,66 @@ class CutOffSyncFromSheetTest extends TestCase
         $this->assertSame('SH_KOL', $rowsNoTt[1]['toko']);
         $this->assertTrue($rowsNoTt[2]['is_separator']);
         $this->assertSame('TT_KOL', $rowsNoTt[3]['toko']);
+    }
+
+    public function test_cut_off_index_defaults_to_50_per_page_and_counts_unique_resis(): void
+    {
+        $gudangRole = Role::firstOrCreate(['name' => 'Gudang'], ['description' => 'Gudang']);
+        $gudangUser = User::create([
+            'name'     => 'Gudang Uji',
+            'email'    => 'gudang-resi@test.local',
+            'password' => Hash::make('password'),
+            'role_id'  => $gudangRole->id,
+            'status'   => 'active',
+        ]);
+
+        $account = ShopeeAccount::create(['account_name' => 'Shopee Resi Test']);
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+
+        // 2 pesanan berbeda memakai 1 nomor resi ekspedisi yang sama
+        ShopeeOrder::create([
+            'shopee_account_id' => $account->id,
+            'order_sn'          => 'SH-RESI-A',
+            'order_status'      => 'PROCESSED',
+            'tracking_number'   => 'SPXID-SHARED-01',
+            'label_print_count' => 1,
+        ]);
+        ShopeeOrder::create([
+            'shopee_account_id' => $account->id,
+            'order_sn'          => 'SH-RESI-B',
+            'order_status'      => 'PROCESSED',
+            'tracking_number'   => 'SPXID-SHARED-01',
+            'label_print_count' => 0,
+        ]);
+
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-RESI-A',
+            'order_date'   => $today . ' 09:00:00',
+            'processed_at' => $today . ' 09:05:00',
+            'order_status' => 'Diproses',
+            'qty'          => 2,
+        ]);
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-RESI-B',
+            'order_date'   => $today . ' 09:01:00',
+            'processed_at' => $today . ' 09:06:00',
+            'order_status' => 'Diproses',
+            'qty'          => 1,
+        ]);
+
+        $this->actingAs($gudangUser)
+            ->get('/cut-off-orders')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('CutOff/Index')
+                ->where('orders.per_page', 50)
+                ->where('summary.daily_orders', 2)
+                ->where('summary.daily_products', 3)
+                ->where('summary.daily_unique_resis', 1)
+                ->where('orders.data.0.tracking_number', 'SPXID-SHARED-01')
+                ->where('orders.data.1.label_print_count', 1)
+            );
     }
 }
