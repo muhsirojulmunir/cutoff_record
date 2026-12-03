@@ -282,12 +282,12 @@ class ShopeeOrderService
         );
 
         // Jika pesanan baru saja berubah dari Perlu Dikirim -> Diproses (misal via Atur Pengiriman),
-        // masukkan langsung ke Pesanan Cut Off apabila belum ada record aktif.
+        // masukkan langsung ke Pesanan Cut Off apabila belum ada record aktif beserta escrow agar Est. Bersih langsung akurat.
         if (
             ! CutOffOrder::isExcludedStatus(null, $order->order_status)
             && ! CutOffOrder::where('channel', 'SH')->where('order_number', $orderSn)->exists()
         ) {
-            $this->syncService->ingestDetailedOrdersToCutOff($account, $detailedOrders, [], false, false);
+            $this->syncService->ingestDetailedOrdersToCutOff($account, $detailedOrders, [], true, false);
         }
 
         return $order;
@@ -332,16 +332,6 @@ class ShopeeOrderService
             ShopeeOrder::where('shopee_account_id', $account->id)
                 ->where('order_sn', $orderSn)
                 ->update(['tracking_number' => $trackingNumber]);
-
-            try {
-                $cutOff = CutOffOrder::where('channel', 'SH')->where('order_number', $orderSn)->first();
-                if ($cutOff && (empty($cutOff->package_count) || $cutOff->package_count !== $trackingNumber)) {
-                    $cutOff->update(['package_count' => $trackingNumber]);
-                    CutOffOrder::bumpCacheVersion();
-                }
-            } catch (\Throwable $e) {
-                // Abaikan kesalahan sinkronisasi CutOffOrder lokal
-            }
 
             return $trackingNumber;
         }
@@ -746,9 +736,6 @@ class ShopeeOrderService
                         ? $arrangedTs->copy()->timezone('Asia/Jakarta')->format('Y-m-d H:i:s')
                         : (string) $arrangedTs,
                 ];
-                if (! empty($refreshedOrder->tracking_number)) {
-                    $cutOffUpdates['package_count'] = $refreshedOrder->tracking_number;
-                }
                 $cutOff->update($cutOffUpdates);
                 CutOffOrder::bumpCacheVersion();
             }

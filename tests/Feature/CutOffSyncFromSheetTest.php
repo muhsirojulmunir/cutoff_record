@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\CutOffOrder;
 use App\Models\ShopeeAccount;
 use App\Models\ShopeeOrder;
+use App\Services\ShopeeOrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class CutOffSyncFromSheetTest extends TestCase
@@ -99,5 +101,108 @@ class CutOffSyncFromSheetTest extends TestCase
 
         $repaired = DB::table('cut_off_orders')->where('order_number', '261130NGGXJ42T')->first();
         $this->assertEquals('2026-12-01 11:15:00', $repaired->processed_at);
+    }
+
+    public function test_export_sheet_returns_variant_name_and_sanitized_package_count(): void
+    {
+        config(['services.cron.sync_token' => 'tok_sheet_test_123']);
+
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+
+        CutOffOrder::create([
+            'channel'        => 'SH',
+            'order_number'   => '261203VAR001',
+            'order_date'     => $today . ' 08:00:00',
+            'processed_at'   => $today . ' 08:05:00',
+            'product_name'   => 'RECORD NOVA KIDS FASHION Sepatu Lampu Anak',
+            'variation_name' => 'JAYDEN HITAM PUTIH,35 (23CM)',
+            'sku_utama'      => 'RECORD-JY-35',
+            'qty'            => 1,
+            'package_count'  => '11004764100721', // simulasi no resi nyasar di DB
+            'order_status'   => 'Diproses',
+            'est_net_income' => 134299,
+        ]);
+
+        $res = $this->getJson("/api/cutoff/export-sheet?token=tok_sheet_test_123&date={$today}")
+            ->assertOk()
+            ->assertJsonPath('status', 'success');
+
+        $row = $res->json('rows.0');
+        $this->assertSame('JAYDEN HITAM PUTIH,35 (23CM)', $row['nama_barang']);
+        $this->assertSame('RECORD NOVA KIDS FASHION Sepatu Lampu Anak', $row['raw_product_name']);
+        $this->assertSame('1', $row['paket_resi']);
+        $this->assertEquals(134299, $row['est_bersih']);
+    }
+
+    public function test_refresh_single_order_fetches_escrow_and_keeps_package_count_numeric(): void
+    {
+        $account = ShopeeAccount::create([
+            'account_name'      => 'Shopee Test Escrow',
+            'shop_id'           => '889900',
+            'partner_id'        => '1001',
+            'partner_key'       => 'test_partner_key',
+            'access_token'      => 'test_access_token',
+            'status'            => 'active',
+            'connection_status' => 'connected',
+            'token_expires_at'  => now()->addHours(4),
+        ]);
+
+        $orderSn = '261203ESCROW01';
+
+        Http::fake([
+            '*/api/v2/order/get_order_detail*' => Http::response([
+                'error'    => '',
+                'response' => [
+                    'order_list' => [[
+                        'order_sn'         => $orderSn,
+                        'order_status'     => 'PROCESSED',
+                        'shipping_carrier' => 'Anteraja Reguler',
+                        'payment_method'   => 'ShopeePay',
+                        'total_amount'     => 190000,
+                        'package_list'     => [[
+                            'package_number'   => 'OFG-001',
+                            'logistics_status' => 'LOGISTICS_REQUEST_CREATED',
+                            'shipping_carrier' => 'Anteraja Reguler',
+                        ]],
+                        'item_list'        => [[
+                            'item_id'                  => 10001,
+                            'item_name'                => 'RECORD TUCSON SEPATU SEKOLAH',
+                            'model_name'               => 'TUCSON HITAM,36',
+                            'model_sku'                => 'RECORD-TC-36',
+                            'model_quantity_purchased' => 1,
+                            'model_discounted_price'   => 190000,
+                        ]],
+                    ]],
+                ],
+            ], 200),
+            '*/api/v2/payment/get_escrow_detail*' => Http::response([
+                'error'    => '',
+                'response' => [
+                    'order_sn'     => $orderSn,
+                    'order_income' => [
+                        'escrow_amount'       => 134300,
+                        'voucher_from_seller' => 20000,
+                    ],
+                ],
+            ], 200),
+            '*/api/v2/logistics/get_tracking_number*' => Http::response([
+                'error'    => '',
+                'response' => [
+                    'tracking_number' => '11004764100721',
+                ],
+            ], 200),
+        ]);
+
+        $service = app(ShopeeOrderService::class);
+        $service->refreshSingleOrder($account, $orderSn);
+        $service->fetchTrackingNumber($account, $orderSn, 'OFG-001');
+
+        $cutOff = CutOffOrder::where('channel', 'SH')->where('order_number', $orderSn)->firstOrFail();
+
+        // (190.000 - voucher 20.000) * 79% = 134.300 langsung terhitung saat diproses
+        $this->assertEquals(134300.0, (float) $cutOff->est_net_income);
+        $this->assertSame('TUCSON HITAM,36', $cutOff->variation_name);
+        // package_count tetap '1', tidak tertimpa nomor resi 11004764100721
+        $this->assertSame('1', (string) $cutOff->package_count);
     }
 }

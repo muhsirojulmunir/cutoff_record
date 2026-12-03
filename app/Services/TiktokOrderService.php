@@ -868,9 +868,6 @@ class TiktokOrderService
                     'order_status' => 'Menunggu Pickup',
                     'processed_at' => now('Asia/Jakarta')->format('Y-m-d H:i:s'),
                 ];
-                if (! empty($trackingNo)) {
-                    $cutOffUpdates['package_count'] = $trackingNo;
-                }
                 $cutOff->update($cutOffUpdates);
                 CutOffOrder::bumpCacheVersion();
             }

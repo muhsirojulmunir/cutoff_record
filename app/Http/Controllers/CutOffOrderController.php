@@ -1289,21 +1289,38 @@ XML;
         $rows = [];
         $no = 1;
 
-        $mapOrderRow = static function (CutOffOrder $order, string $tokoLabel) use ($formattedDate, &$no): array {
+        $resolveSheetPackageCount = static function (CutOffOrder $order): string {
+            $rawPkg = trim((string) ($order->package_count ?? ''));
+            if (preg_match('/^\d{1,2}$/', $rawPkg) === 1 && (int) $rawPkg >= 1) {
+                return (string) (int) $rawPkg;
+            }
+
+            return '1';
+        };
+
+        $mapOrderRow = function (CutOffOrder $order, string $tokoLabel) use ($formattedDate, &$no, $resolveSheetPackageCount): array {
+            $breakdownItems = is_array($order->financial_breakdown)
+                ? ($order->financial_breakdown['items'] ?? null)
+                : null;
+            $singleItem = (is_array($breakdownItems) && count($breakdownItems) === 1)
+                ? reset($breakdownItems)
+                : null;
+
             return [
-                'tgl'          => $formattedDate,
-                'no'           => $no++,
-                'toko'         => $tokoLabel,
-                'no_pesanan'   => (string) $order->order_number,
-                'jl_number'    => (string) ($order->jl_number ?? ''),
-                'nama_barang'  => (string) ($order->product_name ?? ''),
-                'sku_utama'    => (string) ($order->sku_utama ?? ''),
-                'qty'          => (int) ($order->qty ?? 1),
-                'paket_resi'   => (string) ($order->package_count ?: '1'),
-                'userpembeli'  => (string) ($order->buyer_username ?? ''),
-                'est_bersih'   => (float) ($order->est_net_income ?? 0),
-                'pengiriman'   => (string) ($order->shipping_courier ?? ''),
-                'is_separator' => false,
+                'tgl'              => $formattedDate,
+                'no'               => $no++,
+                'toko'             => $tokoLabel,
+                'no_pesanan'       => (string) $order->order_number,
+                'jl_number'        => (string) ($order->jl_number ?? ''),
+                'nama_barang'      => $this->resolveExportVarian($order, is_array($singleItem) ? $singleItem : null),
+                'raw_product_name' => (string) ($order->product_name ?? ''),
+                'sku_utama'        => (string) ($order->sku_utama ?? ''),
+                'qty'              => (int) ($order->qty ?? 1),
+                'paket_resi'       => $resolveSheetPackageCount($order),
+                'userpembeli'      => (string) ($order->buyer_username ?? ''),
+                'est_bersih'       => (float) ($order->est_net_income ?? 0),
+                'pengiriman'       => (string) ($order->shipping_courier ?? ''),
+                'is_separator'     => false,
             ];
         };
 
@@ -1320,7 +1337,8 @@ XML;
                 'toko'         => '',
                 'no_pesanan'   => '',
                 'jl_number'    => '',
-                'nama_barang'  => '',
+                'nama_barang'      => '',
+                'raw_product_name' => '',
                 'sku_utama'    => '',
                 'qty'          => '',
                 'paket_resi'   => '',

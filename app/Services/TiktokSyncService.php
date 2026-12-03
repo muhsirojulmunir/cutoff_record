@@ -857,9 +857,6 @@ class TiktokSyncService
                 $cutOff = CutOffOrder::where('channel', 'TT')->where('order_number', (string) ($order['id'] ?? $orderId))->first();
                 if ($cutOff) {
                     $cutOffUpdates = [];
-                    if (! empty($trackingNumber)) {
-                        $cutOffUpdates['package_count'] = $trackingNumber;
-                    }
                     if (in_array($mappedStatus, ['AWAITING_COLLECTION', 'PROCESSED', 'SHIPPED', 'IN_TRANSIT'], true)) {
                         $cutOffUpdates['order_status'] = 'Menunggu Pickup';
                         if (empty($cutOff->processed_at)) {
