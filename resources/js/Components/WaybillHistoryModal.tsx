@@ -71,15 +71,26 @@ export default function WaybillHistoryModal({
 
   const channelLabel = channel === 'shopee' ? 'Shopee' : 'TikTok Shop';
   const apiBase = `/${channel}-orders/waybill-history`;
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
   useOverlayScrollLockAndEscape(show, onClose);
 
   const fetchHistory = useCallback(
-    async (page = 1, searchQuery = search) => {
+    async (page = 1, searchQuery = '') => {
+      const seq = ++requestSeqRef.current;
       setLoading(true);
       setErrorMsg(null);
       try {
@@ -104,32 +115,59 @@ export default function WaybillHistoryModal({
         }
 
         const json = (await res.json()) as PaginatedWaybillResponse;
+        if (seq !== requestSeqRef.current) {
+          return;
+        }
         setItems(json.data ?? []);
         setCurrentPage(json.current_page ?? 1);
         setLastPage(json.last_page ?? 1);
         setTotal(json.total ?? 0);
       } catch (err: unknown) {
-        setErrorMsg(err instanceof Error ? err.message : 'Gagal menghubungi server.');
+        if (seq === requestSeqRef.current) {
+          setErrorMsg(err instanceof Error ? err.message : 'Gagal menghubungi server.');
+        }
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
-    [apiBase, search]
+    [apiBase]
   );
 
   useEffect(() => {
     if (show) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
       setSearch(initialSearch);
+      setExpandedId(null);
       void fetchHistory(1, initialSearch);
     }
   }, [show, initialSearch, fetchHistory]);
 
+  const handleSearchInputChange = (nextValue: string) => {
+    setSearch(nextValue);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      void fetchHistory(1, nextValue);
+    }, 350);
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
     void fetchHistory(1, search);
   };
 
   const handleClearSearch = () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
     setSearch('');
     void fetchHistory(1, '');
   };
@@ -200,8 +238,8 @@ export default function WaybillHistoryModal({
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari No. Pesanan (Order SN) atau nama berkas..."
+              onChange={(e) => handleSearchInputChange(e.target.value)}
+              placeholder="Cari No. Resi, No. Pesanan (Order SN), pembeli, atau berkas..."
               className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-20 text-xs text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:outline-hidden focus:ring-1 focus:ring-blue-600"
             />
             {search && (
@@ -343,22 +381,44 @@ export default function WaybillHistoryModal({
                                 </div>
                               ) : (
                                 <div>
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {item.order_sns.slice(0, 2).map((sn) => (
-                                      <span key={sn} className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
-                                        {sn}
-                                      </span>
-                                    ))}
-                                    {item.order_sns.length > 2 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setExpandedId(isExpanded ? null : item.id)}
-                                        className="text-[10px] font-semibold text-blue-600 hover:text-blue-800 underline decoration-dotted"
-                                      >
-                                        {isExpanded ? 'Tutup' : `+${item.order_sns.length - 2} lainnya`}
-                                      </button>
-                                    )}
-                                  </div>
+                                  {(() => {
+                                    const searchNeedle = search.trim().toLowerCase();
+                                    const orderedSns = searchNeedle
+                                      ? [...item.order_sns].sort((a, b) => {
+                                          const aMatch = a.toLowerCase().includes(searchNeedle) ? 0 : 1;
+                                          const bMatch = b.toLowerCase().includes(searchNeedle) ? 0 : 1;
+                                          return aMatch - bMatch;
+                                        })
+                                      : item.order_sns;
+                                    return (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {orderedSns.slice(0, 2).map((sn) => {
+                                          const isMatched = Boolean(searchNeedle && sn.toLowerCase().includes(searchNeedle));
+                                          return (
+                                            <span
+                                              key={sn}
+                                              className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                                                isMatched
+                                                  ? 'bg-blue-100 text-blue-800 border border-blue-300 font-bold'
+                                                  : 'bg-slate-100 text-slate-700'
+                                              }`}
+                                            >
+                                              {sn}
+                                            </span>
+                                          );
+                                        })}
+                                        {item.order_sns.length > 2 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setExpandedId(isExpanded ? null : item.id)}
+                                            className="text-[10px] font-semibold text-blue-600 hover:text-blue-800 underline decoration-dotted"
+                                          >
+                                            {isExpanded ? 'Tutup' : `+${item.order_sns.length - 2} lainnya`}
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                   {isExpanded && (
                                     <div className="mt-2 max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
                                       <div className="flex flex-wrap gap-1">

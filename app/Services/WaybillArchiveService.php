@@ -115,10 +115,32 @@ class WaybillArchiveService
     {
         $this->ensureSchema();
 
+        $term = trim((string) $search);
+        $matchedOrderSns = [];
+
+        if ($term !== '') {
+            $orderModel = strtolower(trim($channel)) === 'tiktok'
+                ? \App\Models\TiktokOrder::class
+                : \App\Models\ShopeeOrder::class;
+
+            $matchedOrderSns = $orderModel::query()
+                ->where(function ($q) use ($term) {
+                    $q->where('tracking_number', 'like', "%{$term}%")
+                      ->orWhere('buyer_username', 'like', "%{$term}%")
+                      ->orWhere('order_sn', 'like', "%{$term}%");
+                })
+                ->limit(100)
+                ->pluck('order_sn')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+        }
+
         $query = DownloadedWaybill::query()
             ->channel($channel)
             ->active()
-            ->search($search)
+            ->search($term, $matchedOrderSns)
             ->latest('downloaded_at');
 
         return $query->paginate($perPage);

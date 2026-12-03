@@ -61,18 +61,27 @@ class DownloadedWaybill extends Model
         return $query->where('expires_at', '<', Carbon::now());
     }
 
-    public function scopeSearch(Builder $query, ?string $search): Builder
+    public function scopeSearch(Builder $query, ?string $search, array $matchedOrderSns = []): Builder
     {
         $term = trim((string) $search);
-        if ($term === '') {
+        if ($term === '' && empty($matchedOrderSns)) {
             return $query;
         }
 
-        return $query->where(function (Builder $q) use ($term) {
-            $q->where('file_name', 'like', "%{$term}%")
-              ->orWhere('downloaded_by_name', 'like', "%{$term}%")
-              ->orWhereJsonContains('order_sns', $term)
-              ->orWhere('order_sns', 'like', "%{$term}%");
+        return $query->where(function (Builder $q) use ($term, $matchedOrderSns) {
+            if ($term !== '') {
+                $q->where('file_name', 'like', "%{$term}%")
+                  ->orWhere('downloaded_by_name', 'like', "%{$term}%")
+                  ->orWhereJsonContains('order_sns', $term)
+                  ->orWhere('order_sns', 'like', "%{$term}%");
+            }
+
+            foreach ($matchedOrderSns as $sn) {
+                $snStr = trim((string) $sn);
+                if ($snStr !== '') {
+                    $q->orWhereJsonContains('order_sns', $snStr);
+                }
+            }
         });
     }
 
