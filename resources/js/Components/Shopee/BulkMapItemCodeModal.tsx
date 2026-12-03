@@ -390,6 +390,9 @@ export default function BulkMapItemCodeModal({
         if (searchQuery.trim()) {
           await performSearch(searchQuery, false);
         }
+        if (resJson.warning) {
+          setErrorMessage(resJson.warning);
+        }
       } else {
         setErrorMessage(resJson.message || 'Gagal mengubah kode barang varian.');
       }

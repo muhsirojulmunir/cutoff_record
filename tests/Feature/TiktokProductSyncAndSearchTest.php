@@ -430,4 +430,130 @@ class TiktokProductSyncAndSearchTest extends TestCase
         $product->refresh();
         $this->assertEquals(6, $product->sales);
     }
+
+    public function test_bulk_map_pushes_new_seller_sku_to_tiktok_and_keeps_other_variants(): void
+    {
+        $account = TiktokAccount::create([
+            'account_name'      => 'RecordShoesOfficial',
+            'app_key'           => 'test_app_key',
+            'app_secret'        => 'test_app_secret',
+            'shop_id'           => '7494083438199277309',
+            'shop_cipher'       => 'GCP_CIPHER_123',
+            'access_token'      => 'valid_access_token',
+            'refresh_token'     => 'valid_refresh_token',
+            'token_expires_at'  => now()->addHours(4),
+            'status'            => 'active',
+            'connection_status' => 'connected',
+        ]);
+        app(TiktokSyncService::class)->ensureProductSchema();
+
+        $target = TiktokProduct::create([
+            'tiktok_account_id' => $account->id,
+            'item_id'           => '1729000000000000001',
+            'model_id'          => '1729000000000000101',
+            'item_name'         => 'RECORD BLANCO',
+            'model_name'        => 'Hitam, 39',
+            'sku'               => 'RECORD-BLANCO-H-39_01246239',
+            'stock'             => 14,
+            'item_status'       => 'ACTIVATE',
+            'has_model'         => true,
+        ]);
+
+        $sentBody = null;
+        Http::fake([
+            '*/product/202309/products/1729000000000000001/partial_edit*' => function (HttpClientRequest $request) use (&$sentBody) {
+                $sentBody = json_decode($request->body(), true);
+
+                return Http::response(['code' => 0, 'message' => 'Success', 'data' => []], 200);
+            },
+            '*/product/202309/products/1729000000000000001*' => Http::response([
+                'code' => 0,
+                'data' => [
+                    'id'   => '1729000000000000001',
+                    'skus' => [
+                        [
+                            'id'               => '1729000000000000101',
+                            'seller_sku'       => 'RECORD-BLANCO-H-39_01246239',
+                            'price'            => ['currency' => 'IDR', 'tax_exclusive_price' => '189999', 'sale_price' => '189999'],
+                            'inventory'        => [['warehouse_id' => 'WH1', 'quantity' => 14]],
+                            'sales_attributes' => [['id' => '100000', 'name' => 'Ukuran', 'value_id' => '7001', 'value_name' => '39']],
+                        ],
+                        [
+                            'id'               => '1729000000000000102',
+                            'seller_sku'       => 'RECORD-BLANCO-H-40_01246240',
+                            'price'            => ['currency' => 'IDR', 'tax_exclusive_price' => '189999', 'sale_price' => '189999'],
+                            'inventory'        => [['warehouse_id' => 'WH1', 'quantity' => 9]],
+                            'sales_attributes' => [['id' => '100000', 'name' => 'Ukuran', 'value_id' => '7002', 'value_name' => '40']],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->actingAs($this->superAdmin)->postJson('/tiktok-products/bulk-map', [
+            'mappings' => [[
+                'id'        => $target->id,
+                'item_code' => '01279139',
+                'sku'       => 'RECORD-BLANCO-H-39_01279139',
+            ]],
+        ]);
+
+        $response->assertOk()->assertJson(['status' => 'success', 'updated_count' => 1, 'warning' => null]);
+        $this->assertEquals('RECORD-BLANCO-H-39_01279139', $target->fresh()->sku);
+
+        $this->assertNotNull($sentBody, 'Partial edit ke TikTok tidak dipanggil.');
+        $this->assertCount(2, $sentBody['skus']);
+        $this->assertEquals('RECORD-BLANCO-H-39_01279139', $sentBody['skus'][0]['seller_sku']);
+        $this->assertEquals(['amount' => '189999', 'currency' => 'IDR'], $sentBody['skus'][0]['price']);
+        $this->assertEquals([['warehouse_id' => 'WH1', 'quantity' => 14]], $sentBody['skus'][0]['inventory']);
+        $this->assertEquals('RECORD-BLANCO-H-40_01246240', $sentBody['skus'][1]['seller_sku']);
+        $this->assertEquals([['warehouse_id' => 'WH1', 'quantity' => 9]], $sentBody['skus'][1]['inventory']);
+    }
+
+    public function test_bulk_map_returns_warning_when_tiktok_rejects_sku_update(): void
+    {
+        $account = TiktokAccount::create([
+            'account_name'      => 'RecordShoesOfficial',
+            'app_key'           => 'test_app_key',
+            'app_secret'        => 'test_app_secret',
+            'shop_id'           => '7494083438199277309',
+            'shop_cipher'       => 'GCP_CIPHER_123',
+            'access_token'      => 'valid_access_token',
+            'refresh_token'     => 'valid_refresh_token',
+            'token_expires_at'  => now()->addHours(4),
+            'status'            => 'active',
+            'connection_status' => 'connected',
+        ]);
+        app(TiktokSyncService::class)->ensureProductSchema();
+
+        $target = TiktokProduct::create([
+            'tiktok_account_id' => $account->id,
+            'item_id'           => '1729000000000000001',
+            'model_id'          => '1729000000000000101',
+            'item_name'         => 'RECORD BLANCO',
+            'sku'               => 'RECORD-BLANCO-H-39_01246239',
+            'stock'             => 14,
+            'item_status'       => 'ACTIVATE',
+            'has_model'         => false,
+        ]);
+
+        Http::fake([
+            '*/partial_edit*' => Http::response(['code' => 12052048, 'message' => 'Product is under review'], 200),
+            '*/product/202309/products/1729000000000000001*' => Http::response([
+                'code' => 0,
+                'data' => ['skus' => [[
+                    'id'         => '1729000000000000101',
+                    'seller_sku' => 'RECORD-BLANCO-H-39_01246239',
+                    'price'      => ['currency' => 'IDR', 'tax_exclusive_price' => '189999'],
+                ]]],
+            ], 200),
+        ]);
+
+        $response = $this->actingAs($this->superAdmin)->postJson('/tiktok-products/bulk-map', [
+            'mappings' => [['id' => $target->id, 'item_code' => '01279139', 'sku' => 'RECORD-BLANCO-H-39_01279139']],
+        ]);
+
+        $response->assertOk()->assertJson(['status' => 'success']);
+        $this->assertStringContainsString('Product is under review', (string) $response->json('warning'));
+    }
 }

@@ -1000,6 +1000,7 @@ class TiktokProductController extends Controller
 
         $updatedCount = 0;
         $accountIds = collect();
+        $updatedItemsForApi = [];
 
         // 1. Mode Mappings (Individual / Smart Size Matcher)
         if (!empty($validated['mappings'])) {
@@ -1029,6 +1030,12 @@ class TiktokProductController extends Controller
 
                     if ($prod->tiktok_account_id) {
                         $accountIds->push($prod->tiktok_account_id);
+                        $updatedItemsForApi[] = [
+                            'account_id' => $prod->tiktok_account_id,
+                            'item_id'    => (string) $prod->item_id,
+                            'model_id'   => (string) ($prod->model_id ?? ''),
+                            'sku'        => $newSku,
+                        ];
                     }
                     $updatedCount++;
                 }
@@ -1052,6 +1059,15 @@ class TiktokProductController extends Controller
                     'manual_item_code' => $itemCode,
                     'sku'              => $newSku,
                 ]);
+
+                if ($prod->tiktok_account_id) {
+                    $updatedItemsForApi[] = [
+                        'account_id' => $prod->tiktok_account_id,
+                        'item_id'    => (string) $prod->item_id,
+                        'model_id'   => (string) ($prod->model_id ?? ''),
+                        'sku'        => $newSku,
+                    ];
+                }
             }
 
             $accountIds = $products->pluck('tiktok_account_id');
@@ -1063,8 +1079,20 @@ class TiktokProductController extends Controller
             ], 422);
         }
 
-        // Bersihkan cache audit untuk semua akun TikTok terkait
+        // Kirim SKU baru ke TikTok Shop agar Seller Center ikut berubah (dan tidak tertimpa balik saat sync)
+        $apiFailures = [];
         foreach ($accountIds->filter()->unique() as $accId) {
+            $accItems = array_values(array_filter($updatedItemsForApi, fn ($p) => (int) $p['account_id'] === (int) $accId));
+            $account = \App\Models\TiktokAccount::find($accId);
+            if ($account && ! empty($accItems)) {
+                try {
+                    $apiResult = $this->syncService->updateSellerSkuBatch($account, $accItems);
+                    $apiFailures = array_merge($apiFailures, $apiResult['failures'] ?? []);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('[TiktokBulkMap] Gagal update SKU ke TikTok API: ' . $e->getMessage());
+                    $apiFailures[] = 'Gagal kirim ke TikTok: ' . $e->getMessage();
+                }
+            }
             self::clearAuditCache($accId);
         }
 
@@ -1072,6 +1100,9 @@ class TiktokProductController extends Controller
             'status'        => 'success',
             'updated_count' => $updatedCount,
             'message'       => "Berhasil memperbarui {$updatedCount} varian (Kode Barang & SKU Marketplace).",
+            'warning'       => empty($apiFailures)
+                ? null
+                : 'Tersimpan di web, tapi sebagian belum berubah di TikTok: ' . implode(' | ', array_slice($apiFailures, 0, 5)),
         ]);
     }
 

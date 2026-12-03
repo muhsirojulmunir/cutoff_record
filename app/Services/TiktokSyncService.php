@@ -2277,6 +2277,157 @@ class TiktokSyncService
     }
 
     /**
+     * Kirim perubahan seller_sku ke TikTok Shop (Partial Edit Product v202309).
+     *
+     * Partial edit memperlakukan array `skus` sebagai kondisi final produk, jadi SEMUA SKU produk
+     * dikirim ulang (diambil segar dari Get Product Detail) dengan harga & stok apa adanya;
+     * hanya seller_sku varian target yang diganti. Bila data detail tidak lengkap, produk dilewati
+     * agar tidak ada varian/harga yang terhapus.
+     *
+     * @param  array<int, array{item_id: string|int, model_id: string|int|null, sku: string}>  $items
+     * @return array{status: string, synced: int, failures: array<int, string>}
+     */
+    public function updateSellerSkuBatch(TiktokAccount $account, array $items): array
+    {
+        $token = trim((string) ($account->access_token ?? ''));
+        if ($token === '' || ! $account->isConnected()) {
+            return ['status' => 'skipped', 'synced' => 0, 'failures' => ['Akun TikTok belum terhubung API, SKU hanya diubah di web.']];
+        }
+
+        $this->ensureValidAccessToken($account);
+        $account->refresh();
+        if (empty($account->shop_cipher)) {
+            $this->fetchAuthorizedShops($account);
+            $account->refresh();
+        }
+        $token = trim((string) ($account->access_token ?? ''));
+        $shopCipher = trim((string) ($account->shop_cipher ?? ''));
+        if ($shopCipher === '') {
+            return ['status' => 'error', 'synced' => 0, 'failures' => ['Shop Cipher TikTok kosong. Hubungkan ulang akun di Integrasi TikTok.']];
+        }
+
+        $byItem = [];
+        foreach ($items as $entry) {
+            $itemId = trim((string) ($entry['item_id'] ?? ''));
+            $skuId = trim((string) ($entry['model_id'] ?? ''));
+            $sku = trim((string) ($entry['sku'] ?? ''));
+            if ($itemId !== '' && $sku !== '') {
+                $byItem[$itemId][($skuId === '' || $skuId === '0') ? $itemId : $skuId] = $sku;
+            }
+        }
+
+        $synced = 0;
+        $failures = [];
+        foreach ($byItem as $itemId => $newSkuById) {
+            $detail = $this->fetchProductDetailRaw($account, (string) $itemId, $shopCipher);
+            $detailSkus = is_array($detail['skus'] ?? null) ? $detail['skus'] : [];
+            if (empty($detailSkus)) {
+                $failures[] = "Produk {$itemId}: detail produk TikTok tidak bisa diambil.";
+                continue;
+            }
+            if (count($detailSkus) === 1 && ! isset($newSkuById[(string) ($detailSkus[0]['id'] ?? '')]) && isset($newSkuById[$itemId])) {
+                $newSkuById[(string) ($detailSkus[0]['id'] ?? '')] = $newSkuById[$itemId];
+            }
+
+            $payloadSkus = [];
+            $changed = 0;
+            $incomplete = false;
+            foreach ($detailSkus as $dSku) {
+                $dId = trim((string) ($dSku['id'] ?? ''));
+                $amount = $dSku['price']['tax_exclusive_price'] ?? $dSku['price']['sale_price'] ?? $dSku['price']['amount'] ?? null;
+                $currency = $dSku['price']['currency'] ?? null;
+                if ($dId === '' || $amount === null || $amount === '' || empty($currency)) {
+                    $incomplete = true;
+                    break;
+                }
+
+                $sellerSku = (string) ($dSku['seller_sku'] ?? '');
+                if (isset($newSkuById[$dId]) && $newSkuById[$dId] !== $sellerSku) {
+                    $sellerSku = $newSkuById[$dId];
+                    $changed++;
+                }
+
+                $skuPayload = [
+                    'id'         => $dId,
+                    'seller_sku' => $sellerSku,
+                    'price'      => ['amount' => (string) $amount, 'currency' => (string) $currency],
+                ];
+
+                $inventory = [];
+                foreach ((array) ($dSku['inventory'] ?? []) as $inv) {
+                    if (! empty($inv['warehouse_id'])) {
+                        $inventory[] = ['warehouse_id' => (string) $inv['warehouse_id'], 'quantity' => (int) ($inv['quantity'] ?? 0)];
+                    }
+                }
+                if (! empty($inventory)) {
+                    $skuPayload['inventory'] = $inventory;
+                }
+
+                $salesAttrs = [];
+                foreach ((array) ($dSku['sales_attributes'] ?? []) as $attr) {
+                    $a = array_filter([
+                        'id'         => isset($attr['id']) ? (string) $attr['id'] : null,
+                        'name'       => $attr['name'] ?? null,
+                        'value_id'   => isset($attr['value_id']) ? (string) $attr['value_id'] : null,
+                        'value_name' => $attr['value_name'] ?? null,
+                    ], fn ($v) => $v !== null && $v !== '');
+                    if (! empty($attr['sku_img']['uri'])) {
+                        $a['sku_img'] = ['uri' => (string) $attr['sku_img']['uri']];
+                    }
+                    $salesAttrs[] = $a;
+                }
+                if (! empty($salesAttrs)) {
+                    $skuPayload['sales_attributes'] = $salesAttrs;
+                }
+
+                $payloadSkus[] = $skuPayload;
+            }
+
+            if ($incomplete) {
+                $failures[] = "Produk {$itemId}: data harga/ID SKU dari TikTok tidak lengkap, dibatalkan agar listing aman.";
+                continue;
+            }
+            if ($changed === 0) {
+                $synced++;
+                continue;
+            }
+
+            try {
+                $path = sprintf('/product/202309/products/%s/partial_edit', $itemId);
+                $queryParams = [
+                    'app_key'     => (string) $account->app_key,
+                    'timestamp'   => (string) time(),
+                    'shop_cipher' => $shopCipher,
+                ];
+                $bodyJson = (string) json_encode(['skus' => $payloadSkus], JSON_UNESCAPED_UNICODE);
+                $queryParams['sign'] = $this->generateSignature($path, $queryParams, (string) $account->app_secret, $bodyJson);
+                $url = $this->openHost . $path . '?' . http_build_query($queryParams);
+
+                $res = Http::timeout(25)
+                    ->withHeaders(['x-tts-access-token' => $token, 'Content-Type' => 'application/json'])
+                    ->withBody($bodyJson, 'application/json')
+                    ->send('POST', $url);
+
+                $json = $res->json();
+                if (! $res->successful() || ($json['code'] ?? -1) !== 0) {
+                    $errMsg = is_array($json) ? ($json['message'] ?? "HTTP {$res->status()}") : "HTTP {$res->status()}";
+                    throw new RuntimeException($errMsg);
+                }
+                $synced++;
+            } catch (\Throwable $e) {
+                Log::warning("[TikTokUpdateSellerSku] Produk {$itemId} gagal: " . $e->getMessage());
+                $failures[] = "Produk {$itemId}: " . $e->getMessage();
+            }
+        }
+
+        return [
+            'status'   => empty($failures) ? 'success' : ($synced > 0 ? 'partial' : 'error'),
+            'synced'   => $synced,
+            'failures' => $failures,
+        ];
+    }
+
+    /**
      * Ambil detail lengkap 1 produk dari TikTok Shop Open API (fallback bila products/search belum memuat skus/sales_attributes).
      */
     private function fetchProductDetailRaw(TiktokAccount $account, string $productId, string $shopCipher): ?array
