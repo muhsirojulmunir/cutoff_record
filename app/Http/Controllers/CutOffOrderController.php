@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CutOffOrder;
 use App\Models\ShopeeAccount;
+use App\Models\ShopeeProduct;
 use App\Services\ShopeeSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -1267,6 +1268,221 @@ XML;
     }
 
     /**
+     * Sinkronisasi pesanan Sampel Gratis Shopee Affiliate (SH_KOL) dari Ekstensi Chrome Seller Center.
+     * Menerima array item mentah dari /api/v3/affiliateplatform/free_sample/order_list.
+     */
+    public function syncShopeeAffiliateFromExtension(Request $request): JsonResponse
+    {
+        if (! $this->verifyExternalSyncToken($request)) {
+            return response()->json(['status' => 'error', 'message' => 'Token keamanan tidak valid.'], 403);
+        }
+
+        $ordersInput = $request->input('orders');
+        if (! is_array($ordersInput) || empty($ordersInput)) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Tidak ada data sampel KOL yang dikirim.',
+            ], 422);
+        }
+
+        // Preload SKU dari katalog shopee_products agar zero N+1 query
+        $itemIds = [];
+        foreach ($ordersInput as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $detail = is_array($entry['order_detail'] ?? null) ? $entry['order_detail'] : $entry;
+            $itemDetails = is_array($detail['item_details'] ?? null) ? $detail['item_details'] : [];
+            foreach ($itemDetails as $it) {
+                if (! empty($it['item_id'])) {
+                    $itemIds[] = (int) $it['item_id'];
+                }
+            }
+        }
+        $itemIds = array_values(array_unique($itemIds));
+
+        $skuByVariant = [];
+        $skuByItem = [];
+        if (! empty($itemIds) && Schema::hasTable('shopee_products')) {
+            $products = ShopeeProduct::query()
+                ->whereIn('item_id', $itemIds)
+                ->whereNotNull('sku')
+                ->where('sku', '!=', '')
+                ->get(['item_id', 'model_id', 'sku']);
+
+            foreach ($products as $prod) {
+                $skuVal = trim((string) $prod->sku);
+                if ($skuVal === '') {
+                    continue;
+                }
+                $skuByVariant[$prod->item_id . '_' . $prod->model_id] = $skuVal;
+                if (! isset($skuByItem[$prod->item_id])) {
+                    $skuByItem[$prod->item_id] = $skuVal;
+                }
+            }
+        }
+
+        $created = 0;
+        $updated = 0;
+        $skipped = 0;
+
+        foreach ($ordersInput as $entry) {
+            if (! is_array($entry)) {
+                $skipped++;
+                continue;
+            }
+
+            $detail = is_array($entry['order_detail'] ?? null) ? $entry['order_detail'] : $entry;
+            $aff    = is_array($entry['affiliate_info'] ?? null) ? $entry['affiliate_info'] : [];
+            $extra  = is_array($entry['order_extra_info'] ?? null) ? $entry['order_extra_info'] : [];
+            $log    = is_array($detail['logistics_info'] ?? null) ? $detail['logistics_info'] : [];
+
+            $logisticsOrderId = trim((string) ($log['logistics_order_id'] ?? $entry['logistics_order_id'] ?? ''));
+            if ($logisticsOrderId === '' || ! str_starts_with($logisticsOrderId, '2-')) {
+                $skipped++;
+                continue;
+            }
+
+            $rawStatus = (int) ($detail['order_status'] ?? $entry['order_status'] ?? 0);
+            $statusText = match ($rawStatus) {
+                3       => 'Diproses',
+                4       => 'Dikirim',
+                5, 6    => 'Selesai',
+                7, 8, 9 => 'Batal',
+                default => null,
+            };
+
+            if ($statusText === null) {
+                $skipped++;
+                continue;
+            }
+
+            $itemDetails = is_array($detail['item_details'] ?? null) ? $detail['item_details'] : [];
+            $firstItem   = is_array($itemDetails[0] ?? null) ? $itemDetails[0] : [];
+
+            $totalQty = 0;
+            foreach ($itemDetails as $it) {
+                $totalQty += max(1, (int) ($it['quantity'] ?? 1));
+            }
+            if ($totalQty <= 0) {
+                $totalQty = 1;
+            }
+
+            $itemId  = (int) ($firstItem['item_id'] ?? 0);
+            $modelId = (int) ($firstItem['model_id'] ?? 0);
+            $sku     = $skuByVariant[$itemId . '_' . $modelId] ?? $skuByItem[$itemId] ?? null;
+
+            $variationName = ! empty($firstItem['model_name']) ? trim((string) $firstItem['model_name']) : null;
+            if (count($itemDetails) > 1 && $variationName) {
+                $variationName .= ' (+' . (count($itemDetails) - 1) . ' item)';
+            }
+            $productName = ! empty($firstItem['item_name']) ? trim((string) $firstItem['item_name']) : 'Produk Shopee KOL';
+            $courier     = ! empty($log['shipping_provider_name']) ? trim((string) $log['shipping_provider_name']) : 'SPX Express';
+
+            $username = trim((string) (
+                $aff['shopee_username']
+                ?? $aff['username']
+                ?? $aff['display_name']
+                ?? $entry['buyer_username']
+                ?? ''
+            ));
+            if ($username === '') {
+                $username = null;
+            }
+
+            $reqTs  = (int) ($extra['request_time'] ?? 0);
+            $appTs  = (int) ($extra['approved_time'] ?? 0);
+            $shipTs = (int) ($extra['shipped_time'] ?? 0);
+
+            $orderDate = $reqTs > 0
+                ? \Carbon\Carbon::createFromTimestamp($reqTs, 'Asia/Jakarta')->format('Y-m-d H:i:s')
+                : now('Asia/Jakarta')->format('Y-m-d H:i:s');
+
+            $procTs = $appTs > 0 ? $appTs : ($shipTs > 0 ? $shipTs : $reqTs);
+            $processedAt = $procTs > 0
+                ? \Carbon\Carbon::createFromTimestamp($procTs, 'Asia/Jakarta')->format('Y-m-d H:i:s')
+                : now('Asia/Jakarta')->format('Y-m-d H:i:s');
+
+            $existing = CutOffOrder::withTrashed()
+                ->where('order_number', $logisticsOrderId)
+                ->orderByRaw('CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('id', 'asc')
+                ->first();
+
+            if ($existing) {
+                if ($existing->trashed()) {
+                    if ($statusText === 'Batal' && $existing->processed_at === null) {
+                        $skipped++;
+                        continue;
+                    }
+                    $existing->restore();
+                }
+
+                $updates = [
+                    'channel'                => 'SH_KOL',
+                    'order_status'           => $statusText,
+                    'shipping_courier'       => $courier,
+                    'product_name'           => $productName,
+                    'variation_name'         => $variationName ?? $existing->variation_name,
+                    'qty'                    => $totalQty,
+                    'package_count'          => '1',
+                    'est_net_income'         => 0,
+                    'marketplace_net_payout' => 0,
+                ];
+
+                if ($sku !== null) {
+                    $updates['sku_utama'] = $sku;
+                }
+                if ($username !== null && empty($existing->buyer_username)) {
+                    $updates['buyer_username'] = $username;
+                }
+                if ($existing->processed_at === null) {
+                    $updates['processed_at'] = $processedAt;
+                }
+
+                $existing->update($updates);
+                $updated++;
+            } else {
+                if ($statusText === 'Batal') {
+                    $skipped++;
+                    continue;
+                }
+
+                CutOffOrder::create([
+                    'order_number'           => $logisticsOrderId,
+                    'order_date'             => $orderDate,
+                    'processed_at'           => $processedAt,
+                    'channel'                => 'SH_KOL',
+                    'buyer_username'         => $username,
+                    'shipping_courier'       => $courier,
+                    'sku_utama'              => $sku,
+                    'product_name'           => $productName,
+                    'variation_name'         => $variationName,
+                    'qty'                    => $totalQty,
+                    'package_count'          => '1',
+                    'order_status'           => $statusText,
+                    'est_net_income'         => 0,
+                    'marketplace_net_payout' => 0,
+                ]);
+                $created++;
+            }
+        }
+
+        if ($created > 0 || $updated > 0) {
+            CutOffOrder::bumpCacheVersion();
+        }
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => "Sinkronisasi Shopee KOL selesai: {$created} baru, {$updated} diperbarui.",
+            'synced'  => $created + $updated,
+            'created' => $created,
+            'updated' => $updated,
+            'skipped' => $skipped,
+        ]);
+    }
+
+    /**
      * Export data pesanan hari ini / tanggal tertentu dalam format terstruktur
      * khusus untuk Google Sheets (CUT OFF 2026).
      * Memuat 11 kolom: TGL, NO, TOKO, NO.PESANAN, NAMA BARANG, SKU UTAMA, QTY, PAKET/RESI, USERPEMBELI, EST BERSIH, PENGIRIMAN.
@@ -1290,27 +1506,32 @@ XML;
             ->orderBy('id', $sortOrder)
             ->get();
 
-        // Hanya ekspor pesanan Shopee (SH) & TikTok (TT) aktif (bukan status retur maupun channel nyasar seperti '1' / 'MANUAL')
-        $isValidForSheet = static function (CutOffOrder $o): bool {
+        // Hanya ekspor pesanan Shopee (SH, SH_KOL) & TikTok (TT, TT_KOL) aktif (bukan retur/nyasar)
+        $resolveExportChannel = static function (CutOffOrder $o): ?string {
             $ch = strtoupper(trim((string) $o->channel));
-            if ($ch !== 'SH' && $ch !== 'TT') {
-                return false;
+            if ($ch === 'SH_KAL') {
+                $ch = 'SH_KOL';
+            }
+            if (! in_array($ch, ['SH', 'SH_KOL', 'TT', 'TT_KOL'], true)) {
+                return null;
             }
             $orderNo = trim((string) $o->order_number);
             if ($orderNo === '' || preg_match('/^JL[\/\-_]/i', $orderNo) === 1) {
-                return false;
+                return null;
             }
             $status = mb_strtolower(trim((string) ($o->order_status ?? '')));
             if ($status !== '' && (str_contains($status, 'retur') || str_contains($status, 'return'))) {
-                return false;
+                return null;
             }
 
-            return true;
+            return $ch;
         };
 
-        $validSheetOrders = $orders->filter($isValidForSheet)->values();
-        $shOrders = $validSheetOrders->filter(fn ($o) => strtoupper(trim((string) $o->channel)) === 'SH')->values();
-        $ttOrders = $validSheetOrders->filter(fn ($o) => strtoupper(trim((string) $o->channel)) === 'TT')->values();
+        $validSheetOrders = $orders->filter(static fn (CutOffOrder $o): bool => $resolveExportChannel($o) !== null)->values();
+        $shOrders    = $validSheetOrders->filter(static fn (CutOffOrder $o): bool => $resolveExportChannel($o) === 'SH')->values();
+        $shKolOrders = $validSheetOrders->filter(static fn (CutOffOrder $o): bool => $resolveExportChannel($o) === 'SH_KOL')->values();
+        $ttOrders    = $validSheetOrders->filter(static fn (CutOffOrder $o): bool => $resolveExportChannel($o) === 'TT')->values();
+        $ttKolOrders = $validSheetOrders->filter(static fn (CutOffOrder $o): bool => $resolveExportChannel($o) === 'TT_KOL')->values();
 
         $formattedDate = \Carbon\Carbon::parse($dateInput)->format('d-m-y');
         $rows = [];
@@ -1351,13 +1572,19 @@ XML;
             ];
         };
 
-        // 1. Blok Pesanan Shopee (SH)
+        // 1. Blok Atas: SH lalu SH_KOL tepat di bawahnya
         foreach ($shOrders as $order) {
             $rows[] = $mapOrderRow($order, 'SH');
         }
+        foreach ($shKolOrders as $order) {
+            $rows[] = $mapOrderRow($order, 'SH_KOL');
+        }
 
-        // 2. Baris Jeda Kosong antara SH dan TT (jika ada pesanan SH dan TT)
-        if ($shOrders->isNotEmpty() && $ttOrders->isNotEmpty()) {
+        $hasTopGroup = $shOrders->isNotEmpty() || $shKolOrders->isNotEmpty();
+        $hasBottomGroup = $ttOrders->isNotEmpty() || $ttKolOrders->isNotEmpty();
+
+        // 2. Baris Jeda Kosong antara blok Shopee (SH / SH_KOL) dan blok TikTok (TT / TT_KOL)
+        if ($hasTopGroup && $hasBottomGroup) {
             $rows[] = [
                 'tgl'          => '',
                 'no'           => '',
@@ -1376,9 +1603,12 @@ XML;
             ];
         }
 
-        // 3. Blok Pesanan TikTok (TT)
+        // 3. Blok Bawah: TT lalu TT_KOL tepat di bawahnya
         foreach ($ttOrders as $order) {
             $rows[] = $mapOrderRow($order, 'TT');
+        }
+        foreach ($ttKolOrders as $order) {
+            $rows[] = $mapOrderRow($order, 'TT_KOL');
         }
 
         // Sertakan peta NO.PESANAN => NO JL untuk pesanan 4 hari terakhir (kemarin, hari ini, dst)
@@ -1402,7 +1632,9 @@ XML;
             'date_formatted' => $formattedDate,
             'total_orders'   => $validSheetOrders->count(),
             'total_sh'       => $shOrders->count(),
+            'total_sh_kol'   => $shKolOrders->count(),
             'total_tt'       => $ttOrders->count(),
+            'total_tt_kol'   => $ttKolOrders->count(),
             'columns'        => [
                 'TGL', 'NO', 'TOKO', 'NO.PESANAN', 'NAMA BARANG',
                 'SKU UTAMA', 'QTY', 'PAKET/RESI', 'USERPEMBELI',

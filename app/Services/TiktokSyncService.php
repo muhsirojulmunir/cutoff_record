@@ -449,14 +449,16 @@ class TiktokSyncService
                 ];
             }
             $isOrderCancelled = CutOffOrder::isCancelledStatus($statusText, $statusRaw);
+            $isSampleOrder = ! empty($order['is_sample_order']);
+            $channel = $isSampleOrder ? 'TT_KOL' : 'TT';
             $breakdown = CutOffOrder::buildFinancialBreakdown(
                 $normalizedItems,
                 0.0,  // Order Amount adalah nilai bersih pesanan
                 0.75, // Khusus TikTok: Order Amount x 75%
                 $orderAmount > 0 ? $orderAmount : null,
-                $isOrderCancelled
+                $isOrderCancelled || $isSampleOrder
             );
-            $calculatedNet = $isOrderCancelled ? 0.0 : $breakdown['est_net_income'];
+            $calculatedNet = ($isOrderCancelled || $isSampleOrder) ? 0.0 : $breakdown['est_net_income'];
 
             $variationName = ! empty($firstItem['sku_name']) ? trim((string) $firstItem['sku_name']) : null;
             if (count($lineItems) > 1 && $variationName) {
@@ -629,7 +631,7 @@ class TiktokSyncService
 
             $payload = [
                 'order_date'             => $orderDate,
-                'channel'                => 'TT',
+                'channel'                => $channel,
                 'order_number'           => $orderId,
                 'buyer_username'         => $order['buyer_email'] ?? $order['recipient_address']['name'] ?? $order['buyer_uid'] ?? null,
                 'shipping_courier'       => $order['shipping_provider'] ?? $order['delivery_option_name'] ?? null,
@@ -663,6 +665,7 @@ class TiktokSyncService
             if ($existing) {
                 $updateFields = [
                     'order_date'             => $orderDate,
+                    'channel'                => $channel,
                     'order_status'           => $statusText,
                     'shipping_courier'       => $payload['shipping_courier'] ?? $existing->shipping_courier,
                     'variation_name'         => $payload['variation_name'] ?? $existing->variation_name,
@@ -854,7 +857,9 @@ class TiktokSyncService
 
             // Sinkronkan ke CutOffOrder jika ada
             try {
-                $cutOff = CutOffOrder::where('channel', 'TT')->where('order_number', (string) ($order['id'] ?? $orderId))->first();
+                $cutOff = CutOffOrder::whereIn('channel', ['TT', 'TT_KOL'])
+                    ->where('order_number', (string) ($order['id'] ?? $orderId))
+                    ->first();
                 if ($cutOff) {
                     $cutOffUpdates = [];
                     if (in_array($mappedStatus, ['AWAITING_COLLECTION', 'PROCESSED', 'SHIPPED', 'IN_TRANSIT'], true)) {

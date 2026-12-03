@@ -5,7 +5,10 @@ namespace Tests\Feature;
 use App\Models\CutOffOrder;
 use App\Models\ShopeeAccount;
 use App\Models\ShopeeOrder;
+use App\Models\ShopeeProduct;
+use App\Models\TiktokAccount;
 use App\Services\ShopeeOrderService;
+use App\Services\TiktokSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -286,5 +289,194 @@ class CutOffSyncFromSheetTest extends TestCase
 
         $this->assertSoftDeleted('cut_off_orders', ['order_number' => 'JL/00100129']);
         $this->assertDatabaseHas('cut_off_orders', ['order_number' => '261203VALIDSH1', 'deleted_at' => null]);
+    }
+
+    public function test_sync_shopee_affiliate_extension_maps_sku_and_preserves_existing_jl(): void
+    {
+        config(['services.cron.sync_token' => 'tok_sheet_test_123']);
+
+        $account = ShopeeAccount::create(['account_name' => 'Shopee KOL Test']);
+        ShopeeProduct::create([
+            'shopee_account_id' => $account->id,
+            'item_id'           => 29916454468,
+            'model_id'          => 325635677246,
+            'item_name'         => 'RECORD SUPER KIDS19',
+            'model_name'        => 'MOTOBIKE NAVY,28 (17cm)',
+            'sku'               => 'RECORD-SPK19-BA-28_01273728',
+            'stock'             => 10,
+            'price'             => 189999,
+        ]);
+
+        // Tanpa token harus 403
+        $this->postJson('/api/cutoff/sync-shopee-affiliate', ['orders' => []])->assertForbidden();
+
+        // Payload sesuai exact response free_sample/order_list Shopee
+        $payload = [
+            'secret_token' => 'tok_sheet_test_123',
+            'orders'       => [
+                [
+                    'affiliate_info'   => ['shopee_username' => 'basmabashay'],
+                    'order_detail'     => [
+                        'order_id'       => '1796077636010900206',
+                        'order_status'   => 4,
+                        'item_details'   => [[
+                            'item_id'    => 29916454468,
+                            'model_id'   => 325635677246,
+                            'item_name'  => 'RECORD SUPER KIDS19 FASHIONABLE',
+                            'model_name' => 'MOTOBIKE NAVY,28 (17cm)',
+                            'quantity'   => 1,
+                        ]],
+                        'logistics_info' => [
+                            'logistics_order_id'     => '2-1796180695020900193',
+                            'shipping_provider_name' => 'SPX Express',
+                        ],
+                    ],
+                    'order_extra_info' => [
+                        'request_time'  => 1796077636,
+                        'approved_time' => 1796180601,
+                        'shipped_time'  => 1796202373,
+                    ],
+                ],
+                [
+                    // Belum disetujui (tidak punya logistics_order_id 2-...) -> wajib di-skip
+                    'affiliate_info'   => ['shopee_username' => 'pending_kol'],
+                    'order_detail'     => [
+                        'order_id'       => '1796077636099999999',
+                        'order_status'   => 2,
+                        'item_details'   => [['item_id' => 29916454468, 'model_id' => 325635677246, 'quantity' => 1]],
+                        'logistics_info' => ['logistics_order_id' => ''],
+                    ],
+                    'order_extra_info' => ['request_time' => 1796077636],
+                ],
+            ],
+        ];
+
+        $this->postJson('/api/cutoff/sync-shopee-affiliate', $payload)
+            ->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('created', 1)
+            ->assertJsonPath('skipped', 1);
+
+        $kol = CutOffOrder::where('order_number', '2-1796180695020900193')->firstOrFail();
+        $this->assertSame('SH_KOL', $kol->channel);
+        $this->assertSame('RECORD-SPK19-BA-28_01273728', $kol->sku_utama);
+        $this->assertSame('MOTOBIKE NAVY,28 (17cm)', $kol->variation_name);
+        $this->assertSame('basmabashay', $kol->buyer_username);
+        $this->assertSame('SPX Express', $kol->shipping_courier);
+        $this->assertSame('Dikirim', $kol->order_status);
+        $this->assertSame('1', (string) $kol->package_count);
+        $this->assertEquals(0.0, (float) $kol->est_net_income);
+        $expectedProc = \Carbon\Carbon::createFromTimestamp(1796180601, 'Asia/Jakarta')->format('Y-m-d H:i:s');
+        $this->assertSame($expectedProc, $kol->processed_at->format('Y-m-d H:i:s'));
+
+        // Pastikan JL & processed_at tidak tertimpa saat sync ulang
+        $kol->update(['jl_number' => 'JL/00100631']);
+        $this->postJson('/api/cutoff/sync-shopee-affiliate', $payload)
+            ->assertOk()
+            ->assertJsonPath('updated', 1);
+        $kol->refresh();
+        $this->assertSame('JL/00100631', $kol->jl_number);
+        $this->assertSame($expectedProc, $kol->processed_at->format('Y-m-d H:i:s'));
+    }
+
+    public function test_tiktok_sample_order_syncs_as_tt_kol_and_export_sheet_orders_all_four_channels(): void
+    {
+        config(['services.cron.sync_token' => 'tok_sheet_test_123']);
+
+        $account = TiktokAccount::create([
+            'account_name'      => 'TikTok KOL Test',
+            'app_key'           => 'app_k',
+            'app_secret'        => 'app_s',
+            'shop_id'           => '749000111',
+            'shop_cipher'       => 'cipher_x',
+            'access_token'      => 'tok_x',
+            'status'            => 'active',
+            'connection_status' => 'connected',
+            'token_expires_at'  => now()->addHours(2),
+        ]);
+
+        $nowTs = time();
+        Http::fake([
+            '*open-api.tiktokglobalshop.com/order/202309/orders/search*' => Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [[
+                        'id'                => '587519999000111222',
+                        'status'            => 'AWAITING_COLLECTION',
+                        'is_sample_order'   => true,
+                        'create_time'       => $nowTs - 600,
+                        'rts_time'          => $nowTs,
+                        'shipping_provider' => 'J&T Express',
+                        'buyer_email'       => 'creator_tt_01',
+                        'payment'           => ['total_amount' => '150000'],
+                        'line_items'        => [[
+                            'product_name' => 'Sepatu TikTok KOL',
+                            'sku_name'     => 'HITAM, 40',
+                            'seller_sku'   => 'TT-SKU-40',
+                            'quantity'     => 1,
+                            'sale_price'   => '150000',
+                        ]],
+                    ]],
+                    'next_page_token' => '',
+                ],
+            ], 200),
+        ]);
+
+        app(TiktokSyncService::class)->syncOrdersToCutOff($account, $nowTs - 3600, $nowTs + 60);
+
+        $ttKol = CutOffOrder::where('order_number', '587519999000111222')->firstOrFail();
+        $this->assertSame('TT_KOL', $ttKol->channel);
+        $this->assertEquals(0.0, (float) $ttKol->est_net_income);
+
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+        CutOffOrder::create([
+            'channel'        => 'SH',
+            'order_number'   => 'SH-ORD-1',
+            'order_date'     => $today . ' 08:00:00',
+            'processed_at'   => $today . ' 08:01:00',
+            'order_status'   => 'Diproses',
+            'qty'            => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'        => 'SH_KOL',
+            'order_number'   => '2-1796000000000000001',
+            'order_date'     => $today . ' 08:02:00',
+            'processed_at'   => $today . ' 08:03:00',
+            'order_status'   => 'Diproses',
+            'qty'            => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'        => 'TT',
+            'order_number'   => 'TT-ORD-1',
+            'order_date'     => $today . ' 08:04:00',
+            'processed_at'   => $today . ' 08:05:00',
+            'order_status'   => 'Menunggu Pickup',
+            'qty'            => 1,
+        ]);
+
+        // Pastikan urutan persis: SH -> SH_KOL -> separator -> TT -> TT_KOL
+        $resAll = $this->getJson("/api/cutoff/export-sheet?token=tok_sheet_test_123&date={$today}")
+            ->assertOk()
+            ->assertJsonPath('total_orders', 4)
+            ->assertJsonPath('total_sh', 1)
+            ->assertJsonPath('total_sh_kol', 1)
+            ->assertJsonPath('total_tt', 1)
+            ->assertJsonPath('total_tt_kol', 1);
+
+        $rows = $resAll->json('rows');
+        $this->assertSame('SH', $rows[0]['toko']);
+        $this->assertSame('SH_KOL', $rows[1]['toko']);
+        $this->assertTrue($rows[2]['is_separator']);
+        $this->assertSame('TT', $rows[3]['toko']);
+        $this->assertSame('TT_KOL', $rows[4]['toko']);
+
+        // Pastikan jika TT reguler tidak ada, TT_KOL tetap di bawah jeda kosong setelah SH_KOL
+        CutOffOrder::where('order_number', 'TT-ORD-1')->delete();
+        $resNoTt = $this->getJson("/api/cutoff/export-sheet?token=tok_sheet_test_123&date={$today}")->assertOk();
+        $rowsNoTt = $resNoTt->json('rows');
+        $this->assertSame('SH', $rowsNoTt[0]['toko']);
+        $this->assertSame('SH_KOL', $rowsNoTt[1]['toko']);
+        $this->assertTrue($rowsNoTt[2]['is_separator']);
+        $this->assertSame('TT_KOL', $rowsNoTt[3]['toko']);
     }
 }

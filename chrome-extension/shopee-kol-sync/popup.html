@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Record ERP - Sync Shopee KOL</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      width: 340px;
+      margin: 0;
+      padding: 16px;
+      background: #020617;
+      color: #f8fafc;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .title { font-size: 14px; font-weight: 700; margin: 0; color: #f8fafc; }
+    .badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #1e293b;
+      color: #60a5fa;
+      border: 1px solid #334155;
+    }
+    .card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      margin-top: 8px;
+    }
+    label:first-child { margin-top: 0; }
+    input {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #020617;
+      color: #f8fafc;
+      font-size: 12px;
+      outline: none;
+    }
+    input:focus { border-color: #2563eb; }
+    button {
+      width: 100%;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #1d4ed8; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status {
+      margin-top: 12px;
+      padding: 10px;
+      border-radius: 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      display: none;
+    }
+    .status.ok {
+      display: block;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+    }
+    .status.err {
+      display: block;
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      color: #fda4af;
+    }
+    .hint {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 10px;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1 class="title">Sync Shopee KOL</h1>
+    <span class="badge">SH_KOL</span>
+  </div>
+
+  <div class="card">
+    <label for="webUrl">URL Web ERP</label>
+    <input id="webUrl" type="text" placeholder="https://cutoff.recordshoes.com" />
+
+    <label for="syncToken">Sync Token (CRON_SYNC_TOKEN)</label>
+    <input id="syncToken" type="password" placeholder="Masukkan token sync server..." />
+
+    <label for="shopId">Shop ID Shopee (otomatis terdeteksi)</label>
+    <input id="shopId" type="text" placeholder="Opsional, terisi otomatis dari halaman Shopee" />
+  </div>
+
+  <button id="btnSync">Sync Semua Sampel KOL ke Web</button>
+
+  <div id="statusBox" class="status"></div>
+
+  <p class="hint">
+    Buka halaman <strong>Seller Center &rarr; Sampel Gratis</strong>, lalu klik tombol di atas. Data masuk ke Web Cut Off sebagai <strong>SH_KOL</strong> dan turun ke Spreadsheet dalam 1 menit.
+  </p>
+
+  <script src="popup.js"></script>
+</body>
+</html>

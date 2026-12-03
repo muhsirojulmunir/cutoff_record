@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Record ERP - Sync Shopee KOL",
+  "version": "1.0.0",
+  "description": "Tarik otomatis daftar Sampel Gratis Shopee Affiliate (SH_KOL) ke Web ERP Cut Off & Google Sheets dalam 1 klik.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://seller.shopee.co.id/*",
+    "https://cutoff.recordshoes.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://seller.shopee.co.id/*"],
+      "js": ["content_bridge.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sync Shopee KOL ke Record ERP"
+  }
+}

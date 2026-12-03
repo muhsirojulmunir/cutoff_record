@@ -862,7 +862,9 @@ class TiktokOrderService
         ]);
 
         try {
-            $cutOff = CutOffOrder::where('channel', 'TT')->where('order_number', $order->order_sn)->first();
+            $cutOff = CutOffOrder::whereIn('channel', ['TT', 'TT_KOL'])
+                ->where('order_number', $order->order_sn)
+                ->first();
             if ($cutOff) {
                 $cutOffUpdates = [
                     'order_status' => 'Menunggu Pickup',

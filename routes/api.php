@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::post('/cutoff/sync-sheet', [CutOffOrderController::class, 'syncFromSheet']);
+Route::post('/cutoff/sync-shopee-affiliate', [CutOffOrderController::class, 'syncShopeeAffiliateFromExtension']);
 Route::match(['get', 'post'], '/cutoff/export-sheet', [CutOffOrderController::class, 'exportForSheet']);
 
 // Webhook Push Shopee Open Platform v2 (verifikasi HMAC-SHA256 di controller)
