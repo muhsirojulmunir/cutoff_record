@@ -1145,6 +1145,15 @@ XML;
             }
 
             $orderNumber = trim((string) $r['order_number']);
+            $channelUpper = strtoupper(trim((string) ($r['channel'] ?? '')));
+
+            // Tolak baris yang jelas-jelas hasil salah ketik/geser kolom di sheet (misal No. JL masuk ke kolom No. Pesanan atau channel berisi angka "1")
+            if (
+                preg_match('/^(JL[\/\-_]|TEST\-)/i', $orderNumber) === 1
+                || ($channelUpper !== '' && preg_match('/^\d+$/', $channelUpper) === 1)
+            ) {
+                continue;
+            }
             $rawDateStr = !empty($r['order_date']) ? trim((string) $r['order_date']) : $todayWib;
             if (str_contains($rawDateStr, 'T')) {
                 $rawDateStr = explode('T', $rawDateStr)[0];
@@ -1281,9 +1290,27 @@ XML;
             ->orderBy('id', $sortOrder)
             ->get();
 
-        $shOrders = $orders->filter(fn ($o) => strtoupper($o->channel) === 'SH' || str_contains(strtoupper($o->channel), 'SH'));
-        $ttOrders = $orders->filter(fn ($o) => strtoupper($o->channel) === 'TT' || str_contains(strtoupper($o->channel), 'TT'));
-        $otherOrders = $orders->filter(fn ($o) => ! $shOrders->contains('id', $o->id) && ! $ttOrders->contains('id', $o->id));
+        // Hanya ekspor pesanan Shopee (SH) & TikTok (TT) aktif (bukan status retur maupun channel nyasar seperti '1' / 'MANUAL')
+        $isValidForSheet = static function (CutOffOrder $o): bool {
+            $ch = strtoupper(trim((string) $o->channel));
+            if ($ch !== 'SH' && $ch !== 'TT') {
+                return false;
+            }
+            $orderNo = trim((string) $o->order_number);
+            if ($orderNo === '' || preg_match('/^JL[\/\-_]/i', $orderNo) === 1) {
+                return false;
+            }
+            $status = mb_strtolower(trim((string) ($o->order_status ?? '')));
+            if ($status !== '' && (str_contains($status, 'retur') || str_contains($status, 'return'))) {
+                return false;
+            }
+
+            return true;
+        };
+
+        $validSheetOrders = $orders->filter($isValidForSheet)->values();
+        $shOrders = $validSheetOrders->filter(fn ($o) => strtoupper(trim((string) $o->channel)) === 'SH')->values();
+        $ttOrders = $validSheetOrders->filter(fn ($o) => strtoupper(trim((string) $o->channel)) === 'TT')->values();
 
         $formattedDate = \Carbon\Carbon::parse($dateInput)->format('d-m-y');
         $rows = [];
@@ -1329,8 +1356,8 @@ XML;
             $rows[] = $mapOrderRow($order, 'SH');
         }
 
-        // 2. Baris Jeda Kosong antara SH dan TT (jika ada pesanan TT atau SH)
-        if ($shOrders->isNotEmpty() && ($ttOrders->isNotEmpty() || $otherOrders->isNotEmpty())) {
+        // 2. Baris Jeda Kosong antara SH dan TT (jika ada pesanan SH dan TT)
+        if ($shOrders->isNotEmpty() && $ttOrders->isNotEmpty()) {
             $rows[] = [
                 'tgl'          => '',
                 'no'           => '',
@@ -1354,11 +1381,6 @@ XML;
             $rows[] = $mapOrderRow($order, 'TT');
         }
 
-        // 4. Saluran Lain jika ada (Lazada, Manual, dll)
-        foreach ($otherOrders as $order) {
-            $rows[] = $mapOrderRow($order, (string) $order->channel);
-        }
-
         // Sertakan peta NO.PESANAN => NO JL untuk pesanan 4 hari terakhir (kemarin, hari ini, dst)
         $jlSince = \Carbon\Carbon::parse($dateInput, 'Asia/Jakarta')->subDays(3)->startOfDay()->format('Y-m-d H:i:s');
         $recentJlMap = CutOffOrder::query()
@@ -1378,7 +1400,7 @@ XML;
             'status'         => 'success',
             'date'           => $dateInput,
             'date_formatted' => $formattedDate,
-            'total_orders'   => $orders->count(),
+            'total_orders'   => $validSheetOrders->count(),
             'total_sh'       => $shOrders->count(),
             'total_tt'       => $ttOrders->count(),
             'columns'        => [

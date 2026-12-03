@@ -205,4 +205,86 @@ class CutOffSyncFromSheetTest extends TestCase
         // package_count tetap '1', tidak tertimpa nomor resi 11004764100721
         $this->assertSame('1', (string) $cutOff->package_count);
     }
+
+    public function test_export_sheet_only_includes_non_return_sh_and_tt_and_sync_rejects_shifted_jl_rows(): void
+    {
+        config(['services.cron.sync_token' => 'tok_sheet_test_123']);
+
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+
+        // Simulasi sheet mengirim baris salah kolom (channel='1', order_number='JL/00100129') dan TEST-
+        $this->postJson('/api/cutoff/sync-sheet', [
+            'secret_token' => 'tok_sheet_test_123',
+            'rows'         => [
+                [
+                    'order_number' => 'JL/00100129',
+                    'order_date'   => $today,
+                    'channel'      => '1',
+                    'jl_number'    => '261125087E1984X',
+                ],
+                [
+                    'order_number' => 'TEST-12345',
+                    'order_date'   => $today,
+                    'channel'      => 'TEST',
+                ],
+            ],
+        ])->assertOk()->assertJsonPath('synced', 0);
+
+        $this->assertDatabaseMissing('cut_off_orders', ['order_number' => 'JL/00100129']);
+        $this->assertDatabaseMissing('cut_off_orders', ['order_number' => 'TEST-12345']);
+
+        // Buat berbagai baris di DB: SH valid, TT valid, retur, manual/1
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => '261203VALIDSH1',
+            'order_date'   => $today . ' 08:00:00',
+            'processed_at' => $today . ' 08:05:00',
+            'order_status' => 'Diproses',
+            'qty'          => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => '587512345VALIDTT1',
+            'order_date'   => $today . ' 08:10:00',
+            'processed_at' => $today . ' 08:15:00',
+            'order_status' => 'Menunggu Pickup',
+            'qty'          => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => '261125087E1984X',
+            'order_date'   => $today . ' 08:20:00',
+            'processed_at' => $today . ' 08:20:00',
+            'order_status' => 'RJ (Retur)',
+            'qty'          => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'      => '1',
+            'order_number' => 'JL/00100129',
+            'order_date'   => $today . ' 08:25:00',
+            'processed_at' => $today . ' 08:25:00',
+            'qty'          => 1,
+        ]);
+
+        $res = $this->getJson("/api/cutoff/export-sheet?token=tok_sheet_test_123&date={$today}")
+            ->assertOk()
+            ->assertJsonPath('total_orders', 2)
+            ->assertJsonPath('total_sh', 1)
+            ->assertJsonPath('total_tt', 1);
+
+        $exportedOrderNos = collect($res->json('rows'))
+            ->filter(fn ($r) => empty($r['is_separator']))
+            ->pluck('no_pesanan')
+            ->values()
+            ->all();
+
+        $this->assertSame(['261203VALIDSH1', '587512345VALIDTT1'], $exportedOrderNos);
+
+        // Verifikasi migrasi membersihkan baris nyasar JL/00100129 dari DB
+        $migration = require database_path('migrations/2026_12_03_100500_soft_delete_invalid_jl_sheet_rows_in_cut_off_orders.php');
+        $migration->up();
+
+        $this->assertSoftDeleted('cut_off_orders', ['order_number' => 'JL/00100129']);
+        $this->assertDatabaseHas('cut_off_orders', ['order_number' => '261203VALIDSH1', 'deleted_at' => null]);
+    }
 }
