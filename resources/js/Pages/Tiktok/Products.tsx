@@ -704,8 +704,8 @@ export default function TiktokProductsIndex({
       if (resJson.status === 'success') {
         setMappingModalItem(null);
         setToastNotice({ message: 'Mapping kode barang berhasil disimpan!', type: 'success' });
-        // Refresh audit master stok langsung agar perubahan terlihat seketika
-        if (auditSource === 'MASTER') {
+        // Refresh audit master stok hanya jika modal Audit memang sedang terbuka
+        if (isImportModalOpen && auditSource === 'MASTER') {
           runMasterAudit(masterWarehouseFilter);
         }
         router.reload({ only: ['products', 'summary', 'workQueue', 'zeroRestoreSummary'] });
@@ -3905,9 +3905,6 @@ export default function TiktokProductsIndex({
             message: `Berhasil memperbarui ${count} varian ke Kode Barang ${code}!`,
             type: 'success',
           });
-          if (auditSource === 'MASTER') {
-            runMasterAudit(masterWarehouseFilter);
-          }
           router.reload({ only: ['products', 'summary', 'workQueue', 'zeroRestoreSummary'] });
         }}
       />
