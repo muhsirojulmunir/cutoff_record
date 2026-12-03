@@ -264,32 +264,34 @@ function formatDate(dateStr: string | null | undefined): string {
   return `${d.getDate()} ${months[d.getMonth()] || ''} ${d.getFullYear()}`;
 }
 
-function getShipByMeta(
-  shipByDate: string | null | undefined,
-  nowMs: number,
-  isDoneOrCancelled: boolean
-): { prefix: string; text: string; badgeClass: string } | null {
-  if (!shipByDate) return null;
-  const ms = parseDateToMs(shipByDate);
+function getDateKey(dateStr: string | null | undefined): string | null {
+  const ms = parseDateToMs(dateStr);
   if (!ms) return null;
   const d = new Date(ms);
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  const text = `${d.getDate()} ${months[d.getMonth()] || ''} · ${hh}:${mm}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
-  if (isDoneOrCancelled) {
-    return { prefix: 'Batas', text, badgeClass: 'bg-slate-100 text-slate-500 border-slate-200' };
-  }
+function getDailyDividerLabel(
+  dateStr: string | null | undefined,
+  prevDateStr: string | null | undefined,
+  nowMs: number
+): string | null {
+  const curKey = getDateKey(dateStr);
+  const prevKey = getDateKey(prevDateStr);
+  if (!curKey || !prevKey || curKey === prevKey) return null;
 
-  const diffMs = ms - nowMs;
-  if (diffMs < 0) {
-    return { prefix: 'Terlambat', text, badgeClass: 'bg-rose-50 text-rose-700 border-rose-200 font-bold' };
-  }
-  if (diffMs <= 24 * 3600 * 1000) {
-    return { prefix: 'Segera', text, badgeClass: 'bg-amber-50 text-amber-800 border-amber-300 font-bold' };
-  }
-  return { prefix: 'Batas', text, badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
+  const ms = parseDateToMs(dateStr);
+  if (!ms) return null;
+  const orderDay = new Date(ms);
+  const today = new Date(nowMs);
+  const orderMidnight = new Date(orderDay.getFullYear(), orderDay.getMonth(), orderDay.getDate()).getTime();
+  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const diffDays = Math.round((todayMidnight - orderMidnight) / 86400000);
+
+  const formattedDate = formatDate(dateStr);
+  if (diffDays === 1) return `Pesanan Kemarin · ${formattedDate}`;
+  if (diffDays > 1) return `Pesanan ${formattedDate} (${diffDays} hari lalu)`;
+  return `Pesanan ${formattedDate}`;
 }
 
 function renderQtyPill(qty: number, emphasizeGudang: boolean) {
@@ -2086,22 +2088,30 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                 const rowNumber = (currentPage - 1) * perPage + index + 1;
                 const shippingTier = getShippingTier(order.shipping_courier);
                 const displayDate = order.processed_at || order.order_date;
+                const prevDisplayDate = index > 0 ? (orderList[index - 1].processed_at || orderList[index - 1].order_date) : null;
+                const dayDividerLabel = getDailyDividerLabel(displayDate, prevDisplayDate, currentTimeMs);
                 const orderStatusLower = (order.order_status ?? '').toLowerCase();
                 const isCancelled = orderStatusLower.includes('batal') || orderStatusLower.includes('cancel');
-                const isCompleted = orderStatusLower.includes('selesai') || orderStatusLower.includes('delivered');
-                const isShipped =
-                  orderStatusLower.includes('shipped') ||
-                  orderStatusLower.includes('sedang dikirim') ||
-                  orderStatusLower.includes('dalam pengiriman') ||
-                  (orderStatusLower.includes('dikirim') && !orderStatusLower.includes('perlu') && !orderStatusLower.includes('siap') && !orderStatusLower.includes('belum'));
-                const shipByMeta = getShipByMeta(order.ship_by_date, currentTimeMs, isShipped || isCompleted || isCancelled);
                 const flagMeta = canSeeReview ? getManagementFlagMeta(order.management_flag) : null;
                 const isResolved = Boolean(order.management_resolved_at);
                 const isResolvingThis = resolvingOrderId === order.id;
 
                 return (
+                  <React.Fragment key={`mobile-${order.id}`}>
+                  {dayDividerLabel && (
+                    <div className="bg-slate-100/95 border-y-2 border-slate-300 border-l-4 border-l-blue-600 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-blue-600 shrink-0">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
+                        </svg>
+                        <span>{dayDividerLabel}</span>
+                      </div>
+                      <span className="text-[10px] font-semibold text-slate-500 whitespace-nowrap">
+                        Mulai No. {rowNumber}
+                      </span>
+                    </div>
+                  )}
                   <div
-                    key={`mobile-${order.id}`}
                     className={`p-3.5 space-y-2.5 ${
                       isCancelled
                         ? 'bg-rose-50/40 border-l-4 border-l-rose-600'
@@ -2209,9 +2219,9 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                             }`}>
                               {(order.label_print_count ?? 0) > 0 ? 'Sudah Cetak' : 'Belum Cetak'}
                             </span>
-                            {shipByMeta && (
-                              <span className={`px-1.5 py-0.5 rounded border ${shipByMeta.badgeClass}`}>
-                                {shipByMeta.prefix}: {shipByMeta.text}
+                            {order.jl_number && (
+                              <span className="px-1.5 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-700 font-mono">
+                                {order.jl_number}
                               </span>
                             )}
                           </div>
@@ -2293,6 +2303,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                       </div>
                     )}
                   </div>
+                  </React.Fragment>
                 );
               })
             )}
@@ -2312,7 +2323,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                   {canViewFinancial ? (
                     <th className="py-2.5 px-3">EST Bersih</th>
                   ) : (
-                    <th className="py-2.5 px-3">Resi &amp; Batas Kirim</th>
+                    <th className="py-2.5 px-3">Resi &amp; Cetak</th>
                   )}
                   {showAksiColumn && (
                     <th className={`py-2.5 px-2 text-center ${canFlagReview ? 'min-w-[116px]' : 'w-12'} sticky right-0 bg-slate-900 z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)]`}>
@@ -2370,6 +2381,8 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                       (order.order_status && order.order_status.toLowerCase().includes('cod'))
                     );
                     const displayDate = order.processed_at || order.order_date;
+                    const prevDisplayDate = index > 0 ? (orderList[index - 1].processed_at || orderList[index - 1].order_date) : null;
+                    const dayDividerLabel = getDailyDividerLabel(displayDate, prevDisplayDate, currentTimeMs);
                     const relativeTime = getRelativeTime(displayDate, currentTimeMs);
                     const isInstantOrder = shippingTier.label === 'INSTAN' || shippingTier.label === 'SAMEDAY';
                     const orderStatusLower = (order.order_status ?? '').toLowerCase();
@@ -2382,11 +2395,27 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                       orderStatusLower.includes('dalam pengiriman') ||
                       (orderStatusLower.includes('dikirim') && !orderStatusLower.includes('perlu') && !orderStatusLower.includes('siap') && !orderStatusLower.includes('belum'));
                     const isPendingInstant = isInstantOrder && !isCancelled && !isCompleted && !isShipped;
-                    const shipByMeta = getShipByMeta(order.ship_by_date, currentTimeMs, isShipped || isCompleted || isCancelled);
                     const flagMeta = canSeeReview ? getManagementFlagMeta(order.management_flag) : null;
 
                     return (
                       <React.Fragment key={order.id}>
+                      {dayDividerLabel && (
+                        <tr className="bg-slate-100/95 border-y-2 border-slate-300 border-l-4 border-l-blue-600">
+                          <td colSpan={showAksiColumn ? 9 : 8} className="px-4 py-3">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-blue-600 shrink-0">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
+                                </svg>
+                                <span>{dayDividerLabel}</span>
+                              </div>
+                              <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                                Lanjut No. {rowNumber}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
                       <tr
                         className={`group transition-colors ${
                           isCancelled
@@ -2771,12 +2800,6 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                                   </span>
                                 )}
                               </div>
-
-                              {shipByMeta && (
-                                <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] ${shipByMeta.badgeClass}`}>
-                                  {shipByMeta.prefix}: {shipByMeta.text}
-                                </span>
-                              )}
                             </div>
                           </td>
                         )}
