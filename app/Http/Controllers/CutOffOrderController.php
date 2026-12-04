@@ -119,6 +119,13 @@ class CutOffOrderController extends Controller
                     COUNT(CASE WHEN info_gudang LIKE '%OOS%' OR info_gudang LIKE '%KOSONG%' THEN 1 END) as total_oos,
                     COUNT(CASE WHEN info_gudang LIKE '%SUBSTITUSI%' THEN 1 END) as total_substitusi,
                     COUNT(CASE WHEN jl_number IS NOT NULL AND jl_number != '' THEN 1 END) as total_has_resi,
+                    COUNT(CASE WHEN (jl_number IS NULL OR jl_number = '')
+                        AND (order_status IS NULL OR (
+                            order_status NOT LIKE '%Batal%'
+                            AND order_status NOT LIKE '%Cancel%'
+                            AND order_status NOT LIKE '%RJ%'
+                            AND order_status NOT LIKE '%Retur%'
+                        )) THEN 1 END) as total_missing_jl,
                     COALESCE(SUM(est_net_income), 0) as total_est_income,
                     COALESCE(SUM(marketplace_net_payout), 0) as total_net_payout"
                 )
@@ -158,17 +165,23 @@ class CutOffOrderController extends Controller
                       });
                 })
                 ->selectRaw(
-                    'COALESCE(SUM(qty), 0) as total_products,
-                     COUNT(DISTINCT COALESCE(NULLIF(order_number, \'\'), CAST(id AS CHAR))) as total_orders,
-                     COALESCE(SUM(est_net_income), 0) as total_est_income'
+                    "COALESCE(SUM(qty), 0) as total_products,
+                     COUNT(DISTINCT COALESCE(NULLIF(order_number, ''), CAST(id AS CHAR))) as total_orders,
+                     COUNT(DISTINCT CASE WHEN UPPER(COALESCE(channel, '')) LIKE 'SH%' THEN COALESCE(NULLIF(order_number, ''), CAST(id AS CHAR)) END) as daily_shopee_orders,
+                     COUNT(DISTINCT CASE WHEN UPPER(COALESCE(channel, '')) LIKE 'TT%' OR UPPER(COALESCE(channel, '')) LIKE 'TIK%' THEN COALESCE(NULLIF(order_number, ''), CAST(id AS CHAR)) END) as daily_tiktok_orders,
+                     COUNT(DISTINCT CASE WHEN (jl_number IS NULL OR jl_number = '') THEN COALESCE(NULLIF(order_number, ''), CAST(id AS CHAR)) END) as daily_missing_jl,
+                     COALESCE(SUM(est_net_income), 0) as total_est_income"
                 )
                 ->first();
 
-            $dailyProducts  = (int) ($dailyStats->total_products ?? 0);
-            $dailyOrders    = (int) ($dailyStats->total_orders ?? 0);
-            $dailyEstIncome = (float) ($dailyStats->total_est_income ?? 0);
+            $dailyProducts     = (int) ($dailyStats->total_products ?? 0);
+            $dailyOrders       = (int) ($dailyStats->total_orders ?? 0);
+            $dailyShopeeOrders = (int) ($dailyStats->daily_shopee_orders ?? 0);
+            $dailyTiktokOrders = (int) ($dailyStats->daily_tiktok_orders ?? 0);
+            $dailyMissingJl    = (int) ($dailyStats->daily_missing_jl ?? 0);
+            $dailyEstIncome    = (float) ($dailyStats->total_est_income ?? 0);
 
-            // Hitung jumlah resi unik harian (jika 1 nomor resi dipakai >1 pesanan berbeda, tetap dihitung 1 resi)
+            // Hitung jumlah resi unik & status cetak resi harian (jika 1 nomor resi dipakai >1 pesanan berbeda, tetap dihitung 1 resi)
             $dailyOrderNos = CutOffOrder::query()
                 ->onlyProcessed()
                 ->whereDate(DB::raw('COALESCE(processed_at, order_date)'), $targetDailyDate)
@@ -188,56 +201,75 @@ class CutOffOrderController extends Controller
                 ->values()
                 ->all();
 
-            $dailyTrackingByOrder = [];
+            $dailyOrderMeta = [];
             if (! empty($dailyOrderNos)) {
                 if (Schema::hasTable('shopee_orders')) {
                     $rows = DB::table('shopee_orders')
                         ->whereIn('order_sn', $dailyOrderNos)
-                        ->whereNotNull('tracking_number')
-                        ->where('tracking_number', '!=', '')
-                        ->pluck('tracking_number', 'order_sn');
-                    foreach ($rows as $sn => $tn) {
-                        $dailyTrackingByOrder[trim((string) $sn)] = strtoupper(trim((string) $tn));
+                        ->get(['order_sn', 'tracking_number', 'label_print_count']);
+                    foreach ($rows as $row) {
+                        $sn = trim((string) $row->order_sn);
+                        if ($sn !== '') {
+                            $dailyOrderMeta[$sn] = [
+                                'tracking' => ! empty($row->tracking_number) ? strtoupper(trim((string) $row->tracking_number)) : null,
+                                'printed'  => ((int) ($row->label_print_count ?? 0)) > 0,
+                            ];
+                        }
                     }
                 }
                 if (Schema::hasTable('tiktok_orders')) {
                     $rows = DB::table('tiktok_orders')
                         ->whereIn('order_sn', $dailyOrderNos)
-                        ->whereNotNull('tracking_number')
-                        ->where('tracking_number', '!=', '')
-                        ->pluck('tracking_number', 'order_sn');
-                    foreach ($rows as $sn => $tn) {
-                        $snKey = trim((string) $sn);
-                        if (! isset($dailyTrackingByOrder[$snKey])) {
-                            $dailyTrackingByOrder[$snKey] = strtoupper(trim((string) $tn));
+                        ->get(['order_sn', 'tracking_number', 'label_print_count']);
+                    foreach ($rows as $row) {
+                        $snKey = trim((string) $row->order_sn);
+                        if ($snKey !== '' && ! isset($dailyOrderMeta[$snKey])) {
+                            $dailyOrderMeta[$snKey] = [
+                                'tracking' => ! empty($row->tracking_number) ? strtoupper(trim((string) $row->tracking_number)) : null,
+                                'printed'  => ((int) ($row->label_print_count ?? 0)) > 0,
+                            ];
                         }
                     }
                 }
             }
 
             $uniqueResiKeys = [];
+            $dailyPrintedOrders = 0;
+            $dailyUnprintedOrders = 0;
             foreach ($dailyOrderNos as $sn) {
-                $resiKey = $dailyTrackingByOrder[$sn] ?? strtoupper($sn);
+                $meta = $dailyOrderMeta[$sn] ?? null;
+                $resiKey = ($meta && ! empty($meta['tracking'])) ? $meta['tracking'] : strtoupper($sn);
                 $uniqueResiKeys[$resiKey] = true;
+                if ($meta && ! empty($meta['printed'])) {
+                    $dailyPrintedOrders++;
+                } else {
+                    $dailyUnprintedOrders++;
+                }
             }
             $dailyUniqueResis = count($uniqueResiKeys);
 
             $summary = [
-                'total_orders'       => (int) ($rawSummary->total_orders ?? 0),
-                'total_items_qty'    => (int) ($rawSummary->total_items_qty ?? 0),
-                'daily_products'     => $dailyProducts,
-                'daily_orders'       => $dailyOrders,
-                'daily_unique_resis' => $dailyUniqueResis,
-                'daily_est_income'   => $dailyEstIncome,
-                'daily_date_label'  => $dailyDateLabel,
-                'total_rj'          => (int) ($rawSummary->total_rj ?? 0),
-                'total_has_dpp'     => (int) ($rawSummary->total_has_dpp ?? 0),
-                'total_ready'       => (int) ($rawSummary->total_ready ?? 0),
-                'total_oos'         => (int) ($rawSummary->total_oos ?? 0),
-                'total_substitusi'  => (int) ($rawSummary->total_substitusi ?? 0),
-                'total_has_resi'    => (int) ($rawSummary->total_has_resi ?? 0),
-                'total_est_income'  => (float) ($rawSummary->total_est_income ?? 0),
-                'total_net_payout'  => (float) ($rawSummary->total_net_payout ?? 0),
+                'total_orders'           => (int) ($rawSummary->total_orders ?? 0),
+                'total_items_qty'        => (int) ($rawSummary->total_items_qty ?? 0),
+                'daily_products'         => $dailyProducts,
+                'daily_orders'           => $dailyOrders,
+                'daily_shopee_orders'    => $dailyShopeeOrders,
+                'daily_tiktok_orders'    => $dailyTiktokOrders,
+                'daily_unique_resis'     => $dailyUniqueResis,
+                'daily_printed_orders'   => $dailyPrintedOrders,
+                'daily_unprinted_orders' => $dailyUnprintedOrders,
+                'daily_missing_jl'       => $dailyMissingJl,
+                'daily_est_income'       => $dailyEstIncome,
+                'daily_date_label'       => $dailyDateLabel,
+                'total_rj'               => (int) ($rawSummary->total_rj ?? 0),
+                'total_has_dpp'          => (int) ($rawSummary->total_has_dpp ?? 0),
+                'total_ready'            => (int) ($rawSummary->total_ready ?? 0),
+                'total_oos'              => (int) ($rawSummary->total_oos ?? 0),
+                'total_substitusi'       => (int) ($rawSummary->total_substitusi ?? 0),
+                'total_has_resi'         => (int) ($rawSummary->total_has_resi ?? 0),
+                'total_missing_jl'       => (int) ($rawSummary->total_missing_jl ?? 0),
+                'total_est_income'       => (float) ($rawSummary->total_est_income ?? 0),
+                'total_net_payout'       => (float) ($rawSummary->total_net_payout ?? 0),
             ];
 
             $channels = CutOffOrder::query()

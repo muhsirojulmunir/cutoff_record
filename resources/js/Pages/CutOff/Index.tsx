@@ -145,7 +145,12 @@ interface Props {
     total_orders: number;
     daily_products: number;
     daily_orders: number;
+    daily_shopee_orders?: number;
+    daily_tiktok_orders?: number;
     daily_unique_resis?: number;
+    daily_printed_orders?: number;
+    daily_unprinted_orders?: number;
+    daily_missing_jl?: number;
     daily_est_income?: number;
     daily_date_label: string;
     total_rj: number;
@@ -154,6 +159,7 @@ interface Props {
     total_oos?: number;
     total_substitusi?: number;
     total_has_resi?: number;
+    total_missing_jl?: number;
     total_items_qty?: number;
     total_est_income: number;
     total_net_payout: number;
@@ -481,7 +487,12 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     total_orders: 0,
     daily_products: 0,
     daily_orders: 0,
+    daily_shopee_orders: 0,
+    daily_tiktok_orders: 0,
     daily_unique_resis: 0,
+    daily_printed_orders: 0,
+    daily_unprinted_orders: 0,
+    daily_missing_jl: 0,
     daily_est_income: 0,
     daily_date_label: '',
     total_rj: 0,
@@ -490,6 +501,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     total_oos: 0,
     total_substitusi: 0,
     total_has_resi: 0,
+    total_missing_jl: 0,
     total_items_qty: 0,
     total_est_income: 0,
     total_net_payout: 0,
@@ -1725,24 +1737,49 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
 
         {/* 4 Metric Summary Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          {/* Card 1 */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Total Pesanan</span>
-              <span className="p-1.5 sm:p-2 bg-blue-50 text-blue-700 rounded-xl shrink-0">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 sm:w-4 sm:h-4">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" />
-                </svg>
-              </span>
+          {/* Card 1: Pesanan Hari Ini + rincian Shopee/TikTok (Admin) ATAU Total Pesanan */}
+          {isAdmin ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Pesanan Hari Ini</span>
+                <span className="p-1.5 sm:p-2 bg-blue-50 text-blue-700 rounded-xl shrink-0">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 sm:w-4 sm:h-4">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" />
+                  </svg>
+                </span>
+              </div>
+              <div className="mt-2 sm:mt-3 flex items-baseline gap-1.5">
+                <p className="text-lg sm:text-2xl font-extrabold text-slate-900">{safeSummary.daily_orders.toLocaleString('id-ID')}</p>
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500">order</span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">
+                Shopee: {(safeSummary.daily_shopee_orders ?? 0).toLocaleString('id-ID')} · TikTok: {(safeSummary.daily_tiktok_orders ?? 0).toLocaleString('id-ID')}
+                {Math.max(0, safeSummary.daily_orders - (safeSummary.daily_shopee_orders ?? 0) - (safeSummary.daily_tiktok_orders ?? 0)) > 0
+                  ? ` · Lainnya: ${Math.max(0, safeSummary.daily_orders - (safeSummary.daily_shopee_orders ?? 0) - (safeSummary.daily_tiktok_orders ?? 0)).toLocaleString('id-ID')}`
+                  : ''}
+              </p>
             </div>
-            <p className="text-lg sm:text-2xl font-extrabold text-slate-900 mt-2 sm:mt-3">{summary.total_orders.toLocaleString('id-ID')}</p>
-            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">Data sheet Cut Off 2026</p>
-          </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Total Pesanan</span>
+                <span className="p-1.5 sm:p-2 bg-blue-50 text-blue-700 rounded-xl shrink-0">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 sm:w-4 sm:h-4">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" />
+                  </svg>
+                </span>
+              </div>
+              <p className="text-lg sm:text-2xl font-extrabold text-slate-900 mt-2 sm:mt-3">{summary.total_orders.toLocaleString('id-ID')}</p>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">Data sheet Cut Off 2026</p>
+            </div>
+          )}
 
-          {/* Card 2: Pesanan Harian (jumlah qty produk laku dari pesanan Cut Off yang telah diproses) */}
+          {/* Card 2: Pesanan Harian / QTY Produk Hari Ini */}
           <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Pesanan Harian</span>
+              <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">
+                {isAdmin ? 'QTY Produk Hari Ini' : 'Pesanan Harian'}
+              </span>
               <span className="p-1.5 sm:p-2 bg-sky-50 text-sky-700 rounded-xl shrink-0">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 sm:w-4 sm:h-4">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
@@ -1754,12 +1791,34 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
               <span className="text-[11px] sm:text-xs font-semibold text-slate-500">produk</span>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">
-              {safeSummary.daily_date_label || 'Hari Ini'} · {safeSummary.daily_orders.toLocaleString('id-ID')} order
+              {isAdmin
+                ? `${safeSummary.daily_date_label || 'Hari Ini'} · ${(safeSummary.daily_unique_resis ?? safeSummary.daily_orders).toLocaleString('id-ID')} resi unik`
+                : `${safeSummary.daily_date_label || 'Hari Ini'} · ${safeSummary.daily_orders.toLocaleString('id-ID')} order`}
             </p>
           </div>
 
-          {/* Card 3: Est. Bersih Hari Ini (Finansial) ATAU Jumlah Resi Unik (Gudang/Non-Finansial) */}
-          {canViewFinancial ? (
+          {/* Card 3: Status Cetak Resi (Admin), Est. Bersih Hari Ini (Finansial lain), ATAU Jumlah Resi (Gudang) */}
+          {isAdmin ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Status Cetak Resi</span>
+                <span className={`p-1.5 sm:p-2 rounded-xl shrink-0 ${(safeSummary.daily_unprinted_orders ?? 0) > 0 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600'}`}>
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 sm:w-4 sm:h-4">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5zm-3 0h.008v.008H15V10.5z" />
+                  </svg>
+                </span>
+              </div>
+              <div className="mt-2 sm:mt-3 flex items-baseline gap-1.5">
+                <p className={`text-lg sm:text-2xl font-extrabold ${(safeSummary.daily_unprinted_orders ?? 0) > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                  {(safeSummary.daily_unprinted_orders ?? 0).toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500">belum cetak</span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">
+                Sudah cetak: {(safeSummary.daily_printed_orders ?? 0).toLocaleString('id-ID')} · {safeSummary.daily_date_label || 'Hari Ini'}
+              </p>
+            </div>
+          ) : canViewFinancial ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Est. Bersih Hari Ini</span>
@@ -1799,8 +1858,28 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             </div>
           )}
 
-          {/* Card 4: Total Est. Bersih (Khusus Super Admin, Direktur, PIC & Management) ATAU Monitoring Gudang */}
-          {canViewFinancial ? (
+          {/* Card 4: Belum Input No. JL (Admin), Total Est. Bersih (Finansial lain), ATAU Monitoring Gudang */}
+          {isAdmin ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Belum Input No. JL</span>
+                <span className={`p-1.5 sm:p-2 rounded-xl shrink-0 ${(safeSummary.total_missing_jl ?? 0) > 0 ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-600'}`}>
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 sm:w-4 sm:h-4">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                  </svg>
+                </span>
+              </div>
+              <div className="mt-2 sm:mt-3 flex items-baseline gap-1.5">
+                <p className={`text-lg sm:text-2xl font-extrabold ${(safeSummary.total_missing_jl ?? 0) > 0 ? 'text-slate-900' : 'text-emerald-600'}`}>
+                  {(safeSummary.total_missing_jl ?? 0).toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500">belum JL</span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 sm:mt-1 truncate">
+                Hari ini: {(safeSummary.daily_missing_jl ?? 0).toLocaleString('id-ID')} · Sudah JL: {(safeSummary.total_has_resi ?? 0).toLocaleString('id-ID')}
+              </p>
+            </div>
+          ) : canViewFinancial ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">Total Est. Bersih</span>

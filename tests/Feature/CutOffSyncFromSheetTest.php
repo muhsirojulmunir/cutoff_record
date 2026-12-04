@@ -544,4 +544,122 @@ class CutOffSyncFromSheetTest extends TestCase
                 ->where('orders.data.1.label_print_count', 1)
             );
     }
+
+    public function test_cut_off_index_provides_daily_channel_print_and_missing_jl_summary_for_admin(): void
+    {
+        $adminRole = Role::firstOrCreate(['name' => 'Admin'], ['description' => 'Admin']);
+        $adminUser = User::create([
+            'name'     => 'Admin Uji',
+            'email'    => 'admin-summary@test.local',
+            'password' => Hash::make('password'),
+            'role_id'  => $adminRole->id,
+            'status'   => 'active',
+        ]);
+
+        $account = ShopeeAccount::create(['account_name' => 'Shopee Summary Test']);
+        $tiktokAccount = \App\Models\TiktokAccount::create([
+            'account_name'      => 'Tiktok Summary Test',
+            'app_key'           => 'k',
+            'app_secret'        => 's',
+            'shop_id'           => 'shop1',
+            'shop_cipher'       => 'c1',
+            'access_token'      => 'tok',
+            'refresh_token'     => 'ref',
+            'token_expires_at'  => now()->addDay(),
+            'connection_status' => 'connected',
+            'status'            => 'active',
+        ]);
+
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+        $yesterday = now('Asia/Jakarta')->subDay()->format('Y-m-d');
+
+        ShopeeOrder::create([
+            'shopee_account_id' => $account->id,
+            'order_sn'          => 'SH-TODAY-1',
+            'order_status'      => 'PROCESSED',
+            'tracking_number'   => 'SPX01',
+            'label_print_count' => 2,
+        ]);
+        \App\Models\TiktokOrder::create([
+            'tiktok_account_id' => $tiktokAccount->id,
+            'order_sn'          => 'TT-TODAY-1',
+            'order_status'      => 'AWAITING_COLLECTION',
+            'tracking_number'   => 'TTX01',
+            'label_print_count' => 0,
+        ]);
+
+        // Hari ini: 2 Shopee (SH + SH_KOL), 1 TikTok (TT), 1 Batal (dikecualikan)
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-TODAY-1',
+            'jl_number'    => 'JL/2026/001',
+            'order_date'   => $today . ' 08:00:00',
+            'processed_at' => $today . ' 08:05:00',
+            'order_status' => 'Diproses',
+            'qty'          => 2,
+        ]);
+        CutOffOrder::create([
+            'channel'      => 'SH_KOL',
+            'order_number' => 'SH-KOL-TODAY-2',
+            'jl_number'    => null,
+            'order_date'   => $today . ' 08:10:00',
+            'processed_at' => $today . ' 08:15:00',
+            'order_status' => 'Diproses',
+            'qty'          => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => 'TT-TODAY-1',
+            'jl_number'    => null,
+            'order_date'   => $today . ' 09:00:00',
+            'processed_at' => $today . ' 09:05:00',
+            'order_status' => 'Menunggu Pickup',
+            'qty'          => 3,
+        ]);
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-BATAL-1',
+            'jl_number'    => null,
+            'order_date'   => $today . ' 09:10:00',
+            'processed_at' => $today . ' 09:15:00',
+            'order_status' => 'Batal',
+            'qty'          => 5,
+        ]);
+
+        // Kemarin: 1 belum JL, 1 sudah JL
+        CutOffOrder::create([
+            'channel'      => 'TT_KOL',
+            'order_number' => 'TT-YEST-1',
+            'jl_number'    => null,
+            'order_date'   => $yesterday . ' 14:00:00',
+            'processed_at' => $yesterday . ' 14:05:00',
+            'order_status' => 'Diproses',
+            'qty'          => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => 'SH-YEST-2',
+            'jl_number'    => 'JL/2026/000',
+            'order_date'   => $yesterday . ' 15:00:00',
+            'processed_at' => $yesterday . ' 15:05:00',
+            'order_status' => 'Selesai',
+            'qty'          => 1,
+        ]);
+
+        $this->actingAs($adminUser)
+            ->get('/cut-off-orders')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('CutOff/Index')
+                ->where('summary.daily_orders', 3)
+                ->where('summary.daily_products', 6)
+                ->where('summary.daily_shopee_orders', 2)
+                ->where('summary.daily_tiktok_orders', 1)
+                ->where('summary.daily_printed_orders', 1)
+                ->where('summary.daily_unprinted_orders', 2)
+                ->where('summary.daily_missing_jl', 2)
+                ->where('summary.total_missing_jl', 3)
+                ->where('summary.total_has_resi', 2)
+            );
+    }
 }
