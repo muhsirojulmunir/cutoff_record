@@ -191,6 +191,94 @@
     animation: erp-bar 1.1s ease-in-out infinite;
 }
 
+/* ==========================================================================
+   Animasi Antrian Pickup Ekspedisi (Cut Off)
+   ========================================================================== */
+
+@keyframes pickup-chip-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px) scale(0.95);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes pickup-truck-leave {
+    0% {
+        opacity: 1;
+        transform: translateX(0);
+    }
+    100% {
+        opacity: 0;
+        transform: translateX(16px);
+    }
+}
+
+@keyframes pickup-check-pop {
+    0% {
+        opacity: 0;
+        transform: scale(0.35);
+    }
+    65% {
+        opacity: 1;
+        transform: scale(1.18);
+    }
+    100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+@keyframes pickup-delta-pop {
+    0% {
+        opacity: 0;
+        transform: translateY(4px) scale(0.85);
+    }
+    20% {
+        opacity: 1;
+        transform: translateY(-2px) scale(1.05);
+    }
+    100% {
+        opacity: 0;
+        transform: translateY(-16px) scale(0.95);
+    }
+}
+
+@keyframes pickup-count-bump {
+    0% {
+        transform: scale(1);
+    }
+    40% {
+        transform: scale(1.22);
+    }
+    100% {
+        transform: scale(1);
+    }
+}
+
+.pickup-chip-in {
+    animation: pickup-chip-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pickup-truck-leave {
+    animation: pickup-truck-leave 0.45s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.pickup-check-pop {
+    animation: pickup-check-pop 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pickup-delta-pop {
+    animation: pickup-delta-pop 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pickup-count-bump {
+    animation: pickup-count-bump 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
     .anim-fade-up,
     .anim-fade-down,
@@ -200,7 +288,12 @@
     .page-enter,
     .login-curtain,
     .login-curtain-ring,
-    .login-curtain-bar {
+    .login-curtain-bar,
+    .pickup-chip-in,
+    .pickup-truck-leave,
+    .pickup-check-pop,
+    .pickup-delta-pop,
+    .pickup-count-bump {
         animation: none !important;
         opacity: 1 !important;
         transform: none !important;

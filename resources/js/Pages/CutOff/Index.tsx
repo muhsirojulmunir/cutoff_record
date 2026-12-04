@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import AppLayout from '../../Layouts/AppLayout';
 import CutOffOrderExportModal from '../../Components/CutOffOrderExportModal';
+import CourierPickupBar, { PickupQueueItem } from '../../Components/CutOff/CourierPickupBar';
 
 interface CutOffOrder {
   id: number;
@@ -153,6 +154,7 @@ interface Props {
     daily_missing_jl?: number;
     daily_est_income?: number;
     daily_date_label: string;
+    pickup_queue?: PickupQueueItem[];
     total_rj: number;
     total_has_dpp: number;
     total_ready?: number;
@@ -495,6 +497,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     daily_missing_jl: 0,
     daily_est_income: 0,
     daily_date_label: '',
+    pickup_queue: [],
     total_rj: 0,
     total_has_dpp: 0,
     total_ready: 0,
@@ -1734,6 +1737,16 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             )}
           </div>
         </div>
+
+        {/* Antrian Pickup Ekspedisi (otomatis hilang dengan animasi saat sudah di-pickup/scan) */}
+        <CourierPickupBar
+          items={safeSummary.pickup_queue ?? []}
+          activeCourier={selectedCourier}
+          onSelectCourier={(courier) => {
+            setSelectedCourier(courier);
+            applyFilters({ shipping_courier: courier });
+          }}
+        />
 
         {/* 4 Metric Summary Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

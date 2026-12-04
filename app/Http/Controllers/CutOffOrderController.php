@@ -248,6 +248,118 @@ class CutOffOrderController extends Controller
             }
             $dailyUniqueResis = count($uniqueResiKeys);
 
+            // Antrian Pickup Ekspedisi: pesanan aktif (hari ini & kemarin) yang masih menunggu kurir (belum dikirim/di-scan)
+            $pickupWindowStart = \Carbon\Carbon::parse($targetDailyDate)->subDay()->toDateString();
+            $candidatePickupRows = CutOffOrder::query()
+                ->onlyProcessed()
+                ->whereDate(DB::raw('COALESCE(processed_at, order_date)'), '>=', $pickupWindowStart)
+                ->whereDate(DB::raw('COALESCE(processed_at, order_date)'), '<=', $targetDailyDate)
+                ->whereNotNull('shipping_courier')
+                ->where('shipping_courier', '!=', '')
+                ->get(['id', 'order_number', 'shipping_courier', 'order_status']);
+
+            $pendingPickupRows = [];
+            $candidateOrderNos = [];
+            foreach ($candidatePickupRows as $row) {
+                $statusLower = mb_strtolower(trim((string) ($row->order_status ?? '')));
+                $isDoneOrShipped = str_contains($statusLower, 'batal')
+                    || str_contains($statusLower, 'cancel')
+                    || str_contains($statusLower, 'rj')
+                    || str_contains($statusLower, 'retur')
+                    || str_contains($statusLower, 'selesai')
+                    || str_contains($statusLower, 'tiba')
+                    || str_contains($statusLower, 'delivered')
+                    || str_contains($statusLower, 'completed')
+                    || str_contains($statusLower, 'shipped')
+                    || str_contains($statusLower, 'sedang dikirim')
+                    || str_contains($statusLower, 'dalam pengiriman')
+                    || $statusLower === 'dikirim'
+                    || (str_contains($statusLower, 'dikirim') && ! str_contains($statusLower, 'perlu') && ! str_contains($statusLower, 'siap') && ! str_contains($statusLower, 'belum'));
+
+                if ($isDoneOrShipped) {
+                    continue;
+                }
+
+                $pendingPickupRows[] = $row;
+                $sn = trim((string) ($row->order_number ?? ''));
+                if ($sn !== '') {
+                    $candidateOrderNos[] = $sn;
+                }
+            }
+
+            $shippedOrClosedMpOrders = [];
+            $candidateOrderNos = array_values(array_unique($candidateOrderNos));
+            if (! empty($candidateOrderNos)) {
+                $closedOrderStatuses = [
+                    'SHIPPED', 'TO_CONFIRM_RECEIVE', 'COMPLETED',
+                    'IN_TRANSIT', 'DELIVERED', 'CANCELLED', 'TO_RETURN', 'REFUNDED', 'REFUND_REQUESTED',
+                ];
+                $handedOverLogisticsStatuses = [
+                    'LOGISTICS_PICKUP_DONE', 'LOGISTICS_DELIVERY_DONE', 'IN_TRANSIT', 'DELIVERED',
+                ];
+                if (Schema::hasTable('shopee_orders')) {
+                    $mpRows = DB::table('shopee_orders')
+                        ->whereIn('order_sn', $candidateOrderNos)
+                        ->get(['order_sn', 'order_status', 'logistics_status']);
+                    foreach ($mpRows as $mp) {
+                        $snKey = trim((string) $mp->order_sn);
+                        $stUpper = strtoupper(trim((string) ($mp->order_status ?? '')));
+                        $lgUpper = strtoupper(trim((string) ($mp->logistics_status ?? '')));
+                        if (in_array($stUpper, $closedOrderStatuses, true) || in_array($lgUpper, $handedOverLogisticsStatuses, true)) {
+                            $shippedOrClosedMpOrders[$snKey] = true;
+                        }
+                    }
+                }
+                if (Schema::hasTable('tiktok_orders')) {
+                    $mpRows = DB::table('tiktok_orders')
+                        ->whereIn('order_sn', $candidateOrderNos)
+                        ->get(['order_sn', 'order_status', 'logistics_status']);
+                    foreach ($mpRows as $mp) {
+                        $snKey = trim((string) $mp->order_sn);
+                        $stUpper = strtoupper(trim((string) ($mp->order_status ?? '')));
+                        $lgUpper = strtoupper(trim((string) ($mp->logistics_status ?? '')));
+                        if (in_array($stUpper, $closedOrderStatuses, true) || in_array($lgUpper, $handedOverLogisticsStatuses, true)) {
+                            $shippedOrClosedMpOrders[$snKey] = true;
+                        }
+                    }
+                }
+            }
+
+            $courierCounts = [];
+            $seenPickupKeys = [];
+            foreach ($pendingPickupRows as $row) {
+                $sn = trim((string) ($row->order_number ?? ''));
+                if ($sn !== '' && isset($shippedOrClosedMpOrders[$sn])) {
+                    continue;
+                }
+                $dedupKey = $sn !== '' ? 'SN:' . strtoupper($sn) : 'ID:' . $row->id;
+                if (isset($seenPickupKeys[$dedupKey])) {
+                    continue;
+                }
+                $seenPickupKeys[$dedupKey] = true;
+
+                $courierName = trim((string) ($row->shipping_courier ?? ''));
+                if ($courierName === '') {
+                    continue;
+                }
+                $courierCounts[$courierName] = ($courierCounts[$courierName] ?? 0) + 1;
+            }
+
+            $pickupQueue = [];
+            foreach ($courierCounts as $courierName => $cnt) {
+                $pickupQueue[] = [
+                    'courier' => $courierName,
+                    'count'   => $cnt,
+                ];
+            }
+            usort($pickupQueue, static function (array $a, array $b): int {
+                if ($a['count'] !== $b['count']) {
+                    return $b['count'] <=> $a['count'];
+                }
+
+                return strcmp($a['courier'], $b['courier']);
+            });
+
             $summary = [
                 'total_orders'           => (int) ($rawSummary->total_orders ?? 0),
                 'total_items_qty'        => (int) ($rawSummary->total_items_qty ?? 0),
@@ -261,6 +373,7 @@ class CutOffOrderController extends Controller
                 'daily_missing_jl'       => $dailyMissingJl,
                 'daily_est_income'       => $dailyEstIncome,
                 'daily_date_label'       => $dailyDateLabel,
+                'pickup_queue'           => $pickupQueue,
                 'total_rj'               => (int) ($rawSummary->total_rj ?? 0),
                 'total_has_dpp'          => (int) ($rawSummary->total_has_dpp ?? 0),
                 'total_ready'            => (int) ($rawSummary->total_ready ?? 0),
@@ -334,7 +447,7 @@ class CutOffOrderController extends Controller
         } else {
             try {
                 $overview = \Illuminate\Support\Facades\Cache::store('file')->remember(
-                    "cut_off_overview_v7_{$cacheVer}_{$todayStart}",
+                    "cut_off_overview_v8_{$cacheVer}_{$todayStart}",
                     30,
                     $computeOverview
                 );

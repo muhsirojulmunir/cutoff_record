@@ -662,4 +662,106 @@ class CutOffSyncFromSheetTest extends TestCase
                 ->where('summary.total_has_resi', 2)
             );
     }
+
+    public function test_cut_off_index_builds_pickup_queue_and_excludes_scanned_or_shipped_orders(): void
+    {
+        $adminRole = Role::firstOrCreate(['name' => 'Admin'], ['description' => 'Admin']);
+        $adminUser = User::create([
+            'name'     => 'Admin Pickup',
+            'email'    => 'admin-pickup@test.local',
+            'password' => Hash::make('password'),
+            'role_id'  => $adminRole->id,
+            'status'   => 'active',
+        ]);
+
+        $account = ShopeeAccount::create(['account_name' => 'Shopee Pickup Test']);
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+
+        // Masih menunggu pickup (belum di-scan kurir)
+        ShopeeOrder::create([
+            'shopee_account_id' => $account->id,
+            'order_sn'          => 'PK-SPX-1',
+            'order_status'      => 'PROCESSED',
+            'logistics_status'  => 'LOGISTICS_REQUEST_CREATED',
+        ]);
+        // Sudah di-scan kurir di shopee_orders meski status cut_off belum sempat berubah
+        ShopeeOrder::create([
+            'shopee_account_id' => $account->id,
+            'order_sn'          => 'PK-SPX-SCANNED',
+            'order_status'      => 'PROCESSED',
+            'logistics_status'  => 'LOGISTICS_PICKUP_DONE',
+        ]);
+
+        // 2 item pada 1 order PK-SPX-1 -> harus terhitung 1 paket SPX Hemat
+        CutOffOrder::create([
+            'channel'          => 'SH',
+            'order_number'     => 'PK-SPX-1',
+            'shipping_courier' => 'SPX Hemat',
+            'order_date'       => $today . ' 09:00:00',
+            'processed_at'     => $today . ' 09:05:00',
+            'order_status'     => 'Diproses',
+            'qty'              => 1,
+        ]);
+        CutOffOrder::create([
+            'channel'          => 'SH',
+            'order_number'     => 'PK-SPX-1',
+            'shipping_courier' => 'SPX Hemat',
+            'order_date'       => $today . ' 09:00:00',
+            'processed_at'     => $today . ' 09:05:00',
+            'order_status'     => 'Diproses',
+            'qty'              => 2,
+        ]);
+        // Order kedua SPX Hemat yang masih Diproses
+        CutOffOrder::create([
+            'channel'          => 'SH',
+            'order_number'     => 'PK-SPX-2',
+            'shipping_courier' => 'SPX Hemat',
+            'order_date'       => $today . ' 09:10:00',
+            'processed_at'     => $today . ' 09:15:00',
+            'order_status'     => 'Diproses',
+            'qty'              => 1,
+        ]);
+        // Order ketiga SPX Hemat yang sudah di-scan ekspedisi -> harus dikecualikan
+        CutOffOrder::create([
+            'channel'          => 'SH',
+            'order_number'     => 'PK-SPX-SCANNED',
+            'shipping_courier' => 'SPX Hemat',
+            'order_date'       => $today . ' 09:20:00',
+            'processed_at'     => $today . ' 09:25:00',
+            'order_status'     => 'Diproses',
+            'qty'              => 1,
+        ]);
+        // 1 paket J&T Express Menunggu Pickup
+        CutOffOrder::create([
+            'channel'          => 'TT',
+            'order_number'     => 'PK-JNT-1',
+            'shipping_courier' => 'J&T Express',
+            'order_date'       => $today . ' 09:30:00',
+            'processed_at'     => $today . ' 09:35:00',
+            'order_status'     => 'Menunggu Pickup',
+            'qty'              => 1,
+        ]);
+        // 1 paket JNE yang sudah Dikirim -> harus dikecualikan
+        CutOffOrder::create([
+            'channel'          => 'SH',
+            'order_number'     => 'PK-JNE-SENT',
+            'shipping_courier' => 'JNE Reguler',
+            'order_date'       => $today . ' 09:40:00',
+            'processed_at'     => $today . ' 09:45:00',
+            'order_status'     => 'Dikirim',
+            'qty'              => 1,
+        ]);
+
+        $this->actingAs($adminUser)
+            ->get('/cut-off-orders')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('CutOff/Index')
+                ->has('summary.pickup_queue', 2)
+                ->where('summary.pickup_queue.0.courier', 'SPX Hemat')
+                ->where('summary.pickup_queue.0.count', 2)
+                ->where('summary.pickup_queue.1.courier', 'J&T Express')
+                ->where('summary.pickup_queue.1.count', 1)
+            );
+    }
 }
