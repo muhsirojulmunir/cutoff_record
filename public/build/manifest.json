@@ -1,40 +1,40 @@
 {
-  "_AppLayout-Dg-i_CKs.js": {
-    "file": "assets/AppLayout-Dg-i_CKs.js",
+  "_AppLayout-DwwO2yi-.js": {
+    "file": "assets/AppLayout-DwwO2yi-.js",
     "name": "AppLayout",
     "imports": [
       "resources/js/app.tsx"
     ]
   },
-  "_BulkMapItemCodeModal-Y-o-jvtO.js": {
-    "file": "assets/BulkMapItemCodeModal-Y-o-jvtO.js",
+  "_BulkMapItemCodeModal-C4jn9atU.js": {
+    "file": "assets/BulkMapItemCodeModal-C4jn9atU.js",
     "name": "BulkMapItemCodeModal",
     "imports": [
       "resources/js/app.tsx",
-      "_Modal-BNnemDQk.js"
+      "_Modal-CF7HhRiu.js"
     ]
   },
-  "_DualCalendarRangePicker-_YOe2Nyb.js": {
-    "file": "assets/DualCalendarRangePicker-_YOe2Nyb.js",
+  "_DualCalendarRangePicker-DswSQQcA.js": {
+    "file": "assets/DualCalendarRangePicker-DswSQQcA.js",
     "name": "DualCalendarRangePicker",
     "imports": [
       "resources/js/app.tsx"
     ]
   },
-  "_Modal-BNnemDQk.js": {
-    "file": "assets/Modal-BNnemDQk.js",
+  "_Modal-CF7HhRiu.js": {
+    "file": "assets/Modal-CF7HhRiu.js",
     "name": "Modal",
     "imports": [
       "resources/js/app.tsx"
     ]
   },
-  "_WaybillHistoryModal-DGOrNEVu.js": {
-    "file": "assets/WaybillHistoryModal-DGOrNEVu.js",
+  "_WaybillHistoryModal-Cpn2gg_S.js": {
+    "file": "assets/WaybillHistoryModal-Cpn2gg_S.js",
     "name": "WaybillHistoryModal",
     "imports": [
       "resources/js/app.tsx",
-      "_Modal-BNnemDQk.js",
-      "_overlayHelpers-BJggvRqX.js"
+      "_Modal-CF7HhRiu.js",
+      "_overlayHelpers-CQvc1ixy.js"
     ]
   },
   "_fonts-C9MNnjVw.css": {
@@ -65,8 +65,8 @@
     "file": "assets/instrument-sans-600-normal-B9e8oLYv.woff",
     "src": "_instrument-sans-600-normal-B9e8oLYv.woff"
   },
-  "_overlayHelpers-BJggvRqX.js": {
-    "file": "assets/overlayHelpers-BJggvRqX.js",
+  "_overlayHelpers-CQvc1ixy.js": {
+    "file": "assets/overlayHelpers-CQvc1ixy.js",
     "name": "overlayHelpers",
     "imports": [
       "resources/js/app.tsx"
@@ -77,7 +77,7 @@
     "name": "xlsx"
   },
   "resources/css/app.css": {
-    "file": "assets/app-DktF3Ka4.css",
+    "file": "assets/app-ElWX5riu.css",
     "name": "app",
     "names": [
       "app.css"
@@ -86,7 +86,7 @@
     "isEntry": true
   },
   "resources/js/Pages/Auth/Login.tsx": {
-    "file": "assets/Login-Dy65gK8P.js",
+    "file": "assets/Login-Cmjf3j7M.js",
     "name": "Login",
     "src": "resources/js/Pages/Auth/Login.tsx",
     "isDynamicEntry": true,
@@ -95,223 +95,223 @@
     ]
   },
   "resources/js/Pages/ContentReports/Index.tsx": {
-    "file": "assets/Index-C1vwmuXV.js",
+    "file": "assets/Index-CVHI03Kb.js",
     "name": "Index",
     "src": "resources/js/Pages/ContentReports/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
-      "_Modal-BNnemDQk.js"
+      "_AppLayout-DwwO2yi-.js",
+      "_Modal-CF7HhRiu.js"
     ]
   },
   "resources/js/Pages/CustomerService/Index.tsx": {
-    "file": "assets/Index-Ck9mL-bu.js",
+    "file": "assets/Index-BucBMjB5.js",
     "name": "Index",
     "src": "resources/js/Pages/CustomerService/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js"
+      "_AppLayout-DwwO2yi-.js"
     ]
   },
   "resources/js/Pages/CutOff/Index.tsx": {
-    "file": "assets/Index-CCaAp9iJ.js",
+    "file": "assets/Index-kzMu6IZ9.js",
     "name": "Index",
     "src": "resources/js/Pages/CutOff/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
-      "_Modal-BNnemDQk.js",
+      "_AppLayout-DwwO2yi-.js",
+      "_Modal-CF7HhRiu.js",
       "_xlsx-CTwka9Ha.js"
     ]
   },
   "resources/js/Pages/CutOff/Returns.tsx": {
-    "file": "assets/Returns-AKMtLEYv.js",
+    "file": "assets/Returns-Cpe_PLZd.js",
     "name": "Returns",
     "src": "resources/js/Pages/CutOff/Returns.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
+      "_AppLayout-DwwO2yi-.js",
       "_xlsx-CTwka9Ha.js",
-      "_DualCalendarRangePicker-_YOe2Nyb.js"
+      "_DualCalendarRangePicker-DswSQQcA.js"
     ]
   },
   "resources/js/Pages/Dashboard.tsx": {
-    "file": "assets/Dashboard-C8KEF3YU.js",
+    "file": "assets/Dashboard-DCA5mIcx.js",
     "name": "Dashboard",
     "src": "resources/js/Pages/Dashboard.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js"
+      "_AppLayout-DwwO2yi-.js"
     ]
   },
   "resources/js/Pages/MasterStock/Index.tsx": {
-    "file": "assets/Index-fQfuM5Fw.js",
+    "file": "assets/Index-UU52lLPG.js",
     "name": "Index",
     "src": "resources/js/Pages/MasterStock/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
+      "_AppLayout-DwwO2yi-.js",
       "_xlsx-CTwka9Ha.js"
     ]
   },
   "resources/js/Pages/Reports/SalesSummary.tsx": {
-    "file": "assets/SalesSummary-CIoCce5t.js",
+    "file": "assets/SalesSummary-CoOk65Vv.js",
     "name": "SalesSummary",
     "src": "resources/js/Pages/Reports/SalesSummary.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js"
+      "_AppLayout-DwwO2yi-.js"
     ]
   },
   "resources/js/Pages/Roles/Index.tsx": {
-    "file": "assets/Index-DCYtkYds.js",
+    "file": "assets/Index-DYhyPTu9.js",
     "name": "Index",
     "src": "resources/js/Pages/Roles/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js"
+      "_AppLayout-DwwO2yi-.js"
     ]
   },
   "resources/js/Pages/Shopee/BoostProducts.tsx": {
-    "file": "assets/BoostProducts-B6qJ93Zy.js",
+    "file": "assets/BoostProducts-CwVjkoQK.js",
     "name": "BoostProducts",
     "src": "resources/js/Pages/Shopee/BoostProducts.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
-      "_overlayHelpers-BJggvRqX.js"
+      "_AppLayout-DwwO2yi-.js",
+      "_overlayHelpers-CQvc1ixy.js"
     ]
   },
   "resources/js/Pages/Shopee/Index.tsx": {
-    "file": "assets/Index-iWc8I1UA.js",
+    "file": "assets/Index-DMmonSNJ.js",
     "name": "Index",
     "src": "resources/js/Pages/Shopee/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
-      "_DualCalendarRangePicker-_YOe2Nyb.js"
+      "_AppLayout-DwwO2yi-.js",
+      "_DualCalendarRangePicker-DswSQQcA.js"
     ]
   },
   "resources/js/Pages/Shopee/Orders.tsx": {
-    "file": "assets/Orders-BmyyIuT0.js",
+    "file": "assets/Orders-yXdWkTIn.js",
     "name": "Orders",
     "src": "resources/js/Pages/Shopee/Orders.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
-      "_Modal-BNnemDQk.js",
+      "_AppLayout-DwwO2yi-.js",
+      "_Modal-CF7HhRiu.js",
       "_xlsx-CTwka9Ha.js",
-      "_DualCalendarRangePicker-_YOe2Nyb.js",
-      "_overlayHelpers-BJggvRqX.js",
-      "_WaybillHistoryModal-DGOrNEVu.js"
+      "_DualCalendarRangePicker-DswSQQcA.js",
+      "_overlayHelpers-CQvc1ixy.js",
+      "_WaybillHistoryModal-Cpn2gg_S.js"
     ]
   },
   "resources/js/Pages/Shopee/Products.tsx": {
-    "file": "assets/Products-Cp2679Yk.js",
+    "file": "assets/Products-Cb-eL-EF.js",
     "name": "Products",
     "src": "resources/js/Pages/Shopee/Products.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
+      "_AppLayout-DwwO2yi-.js",
       "_xlsx-CTwka9Ha.js",
-      "_DualCalendarRangePicker-_YOe2Nyb.js",
-      "_BulkMapItemCodeModal-Y-o-jvtO.js"
+      "_DualCalendarRangePicker-DswSQQcA.js",
+      "_BulkMapItemCodeModal-C4jn9atU.js"
     ]
   },
   "resources/js/Pages/Stock/Forecast.tsx": {
-    "file": "assets/Forecast-CDUufcVp.js",
+    "file": "assets/Forecast-RLnXGOTp.js",
     "name": "Forecast",
     "src": "resources/js/Pages/Stock/Forecast.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
+      "_AppLayout-DwwO2yi-.js",
       "_xlsx-CTwka9Ha.js"
     ]
   },
   "resources/js/Pages/Tiktok/Index.tsx": {
-    "file": "assets/Index-_qAvgbwX.js",
+    "file": "assets/Index-H_FaVa_z.js",
     "name": "Index",
     "src": "resources/js/Pages/Tiktok/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
-      "_DualCalendarRangePicker-_YOe2Nyb.js"
+      "_AppLayout-DwwO2yi-.js",
+      "_DualCalendarRangePicker-DswSQQcA.js"
     ]
   },
   "resources/js/Pages/Tiktok/Orders.tsx": {
-    "file": "assets/Orders-DnXvcLLj.js",
+    "file": "assets/Orders-CLPuDr1T.js",
     "name": "Orders",
     "src": "resources/js/Pages/Tiktok/Orders.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
-      "_Modal-BNnemDQk.js",
+      "_AppLayout-DwwO2yi-.js",
+      "_Modal-CF7HhRiu.js",
       "_xlsx-CTwka9Ha.js",
-      "_DualCalendarRangePicker-_YOe2Nyb.js",
-      "_overlayHelpers-BJggvRqX.js",
-      "_WaybillHistoryModal-DGOrNEVu.js"
+      "_DualCalendarRangePicker-DswSQQcA.js",
+      "_overlayHelpers-CQvc1ixy.js",
+      "_WaybillHistoryModal-Cpn2gg_S.js"
     ]
   },
   "resources/js/Pages/Tiktok/Products.tsx": {
-    "file": "assets/Products-5DmLeKgM.js",
+    "file": "assets/Products-Doggi4SC.js",
     "name": "Products",
     "src": "resources/js/Pages/Tiktok/Products.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js",
+      "_AppLayout-DwwO2yi-.js",
       "_xlsx-CTwka9Ha.js",
-      "_DualCalendarRangePicker-_YOe2Nyb.js",
-      "_BulkMapItemCodeModal-Y-o-jvtO.js"
+      "_DualCalendarRangePicker-DswSQQcA.js",
+      "_BulkMapItemCodeModal-C4jn9atU.js"
     ]
   },
   "resources/js/Pages/Users/Create.tsx": {
-    "file": "assets/Create-DbM3gBOt.js",
+    "file": "assets/Create-DXTVrwSz.js",
     "name": "Create",
     "src": "resources/js/Pages/Users/Create.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js"
+      "_AppLayout-DwwO2yi-.js"
     ]
   },
   "resources/js/Pages/Users/Edit.tsx": {
-    "file": "assets/Edit-DpQ-1Ie0.js",
+    "file": "assets/Edit-BpEVjse4.js",
     "name": "Edit",
     "src": "resources/js/Pages/Users/Edit.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js"
+      "_AppLayout-DwwO2yi-.js"
     ]
   },
   "resources/js/Pages/Users/Index.tsx": {
-    "file": "assets/Index-nkSf7bj7.js",
+    "file": "assets/Index-R8xCaHPJ.js",
     "name": "Index",
     "src": "resources/js/Pages/Users/Index.tsx",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/app.tsx",
-      "_AppLayout-Dg-i_CKs.js"
+      "_AppLayout-DwwO2yi-.js"
     ]
   },
   "resources/js/app.tsx": {
-    "file": "assets/app-CARhvfrD.js",
+    "file": "assets/app-CLl4m2j3.js",
     "name": "app",
     "src": "resources/js/app.tsx",
     "isEntry": true,

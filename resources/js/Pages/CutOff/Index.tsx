@@ -863,6 +863,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
   const [editingOrder, setEditingOrder] = useState<CutOffOrder | null>(null);
 
   const editForm = useForm({
+    jl_number: '',
     info_gudang: '',
     sku_pengganti: '',
     keterangan_solutif: '',
@@ -874,6 +875,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
   function openEditModal(order: CutOffOrder) {
     setEditingOrder(order);
     editForm.setData({
+      jl_number: order.jl_number ?? '',
       info_gudang: order.info_gudang ?? '',
       sku_pengganti: order.sku_pengganti ?? '',
       keterangan_solutif: order.keterangan_solutif ?? '',
@@ -1202,12 +1204,20 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           const infoGudangIdx = rawHeaders.findIndex((h: string) => h.includes('info gudang') || h.includes('gudang'));
           const ketSolutifIdx = rawHeaders.findIndex((h: string) => h.includes('keterangan') || h.includes('solutif'));
 
-          // Jika ada header yang cocok, mulai dari baris 1; jika tidak ada header sama sekali, mulai dari 0
-          const hasMatchedHeaders = orderIdx !== -1 || estBersihIdx !== -1 || skuUtamaIdx !== -1;
-          const startIdx = hasMatchedHeaders ? 1 : 0;
+          // Pastikan header Excel benar-benar sesuai template Cut Off agar tidak salah geser kolom (misal upload file JL/Faktur Accurate ke sini)
+          const hasMatchedHeaders = orderIdx !== -1 && (tokoIdx !== -1 || skuUtamaIdx !== -1 || namaBarangIdx !== -1 || estBersihIdx !== -1);
+          if (!hasMatchedHeaders) {
+            alert('Format Excel tidak sesuai template Pesanan Cut Off (kolom No. Pesanan / Toko / SKU tidak terdeteksi). Jika ingin memperbarui Nomor JL, gunakan tombol "Import No. JL".');
+            setImportData([]);
+            setImportFileName('');
+            setIsParsing(false);
+            return;
+          }
 
-          // Default fallback indeks jika header tidak terdeteksi (format CUT OFF 2026: TGL=0, NO=1, TOKO=2, NO_PESANAN=3, JL=4, STATUS=5, SHEET_DPP=6, NETTO=7, NO_DP=8, NAMA=9, SKU=10, SKU_PENG=11, QTY=12, JML_PESAN=13, PAKET=14, BUYER=15, EST_BERSIH=16, PENGIRIMAN=17)
-          const effOrderIdx = orderIdx !== -1 ? orderIdx : 3;
+          const startIdx = 1;
+
+          // Default fallback indeks jika kolom opsional tidak ada
+          const effOrderIdx = orderIdx;
           const effTglIdx = tglIdx !== -1 ? tglIdx : 0;
           const effTokoIdx = tokoIdx !== -1 ? tokoIdx : 2;
           const effJlIdx = jlIdx !== -1 ? jlIdx : 4;
@@ -1230,6 +1240,10 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
 
             const orderNum = String(row[effOrderIdx]).trim();
             if (!orderNum || orderNum.toLowerCase() === 'no. pesanan' || orderNum.toLowerCase() === 'no pesanan') continue;
+            if (/^(JL|RJ|DPP)[\/\-_]|^TEST\-/i.test(orderNum)) continue;
+
+            const channelVal = effTokoIdx !== -1 && row[effTokoIdx] ? String(row[effTokoIdx]).trim() : 'MANUAL';
+            if (/^\d+$/.test(channelVal) || /^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}$/.test(channelVal)) continue;
 
             let orderDate = '';
             const rawDateVal = effTglIdx !== -1 ? row[effTglIdx] : '';
@@ -1257,7 +1271,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
 
             parsed.push({
               order_date: orderDate || new Date().toISOString().split('T')[0],
-              channel: effTokoIdx !== -1 && row[effTokoIdx] ? String(row[effTokoIdx]).trim() : 'MANUAL',
+              channel: channelVal,
               order_number: orderNum,
               jl_number: effJlIdx !== -1 && row[effJlIdx] ? String(row[effJlIdx]).trim() : null,
               buyer_username: effBuyerIdx !== -1 && row[effBuyerIdx] ? String(row[effBuyerIdx]).trim() : null,
@@ -1278,6 +1292,14 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
               dpp_number: effDppNumIdx !== -1 && row[effDppNumIdx] ? String(row[effDppNumIdx]).trim() : null,
             });
           }
+        }
+
+        if (parsed.length === 0) {
+          alert('Tidak ada baris pesanan valid yang ditemukan di file Excel ini (baris dengan nomor JL/RJ atau kolom tergeser otomatis ditolak).');
+          setImportData([]);
+          setImportFileName('');
+          setIsParsing(false);
+          return;
         }
 
         setImportData(parsed);
@@ -1367,22 +1389,32 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
         const workbook = XLSX.read(buffer, { type: 'array' });
         const sheetName = workbook.SheetNames[0];
         const sheet = workbook.Sheets[sheetName];
-        const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+        const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
 
+        let headerRowIdx = -1;
         let headerOrderIdx = -1;
         let headerJlIdx = -1;
 
         for (let r = 0; r < Math.min(25, rows.length); r++) {
           const row = rows[r];
           if (!row || !Array.isArray(row)) continue;
+          let rowOrderIdx = -1;
+          let rowJlIdx = -1;
           for (let c = 0; c < row.length; c++) {
-            const cellVal = String(row[c] || '').toLowerCase().trim();
-            if (/^(no|nomor)?\s*(pesanan|order|order_number|order_sn)\b/i.test(cellVal)) {
-              headerOrderIdx = c;
+            const cellVal = String(row[c] ?? '').toLowerCase().trim();
+            if (!cellVal) continue;
+            if (/^(no\.?|nomor)?\s*(pesanan|order|order_number|order_sn|referensi)\b/i.test(cellVal)) {
+              rowOrderIdx = c;
             }
-            if (/^(no|nomor)?\s*(jl|jl_number|bukti|nomor_bukti)\b/i.test(cellVal)) {
-              headerJlIdx = c;
+            if (/^(no\.?|nomor|data)?\s*(jl|jl_number|bukti|nomor_bukti|faktur)\b/i.test(cellVal)) {
+              rowJlIdx = c;
             }
+          }
+          if (rowOrderIdx !== -1 && rowJlIdx !== -1) {
+            headerRowIdx = r;
+            headerOrderIdx = rowOrderIdx;
+            headerJlIdx = rowJlIdx;
+            break;
           }
         }
 
@@ -1396,13 +1428,18 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           let orderNumber: string | null = null;
 
           // Pendekatan 1: Kolom header eksplisit
-          if (headerOrderIdx !== -1 && headerJlIdx !== -1 && r > 0) {
-            const rawJl = String(row[headerJlIdx] || '').trim();
-            const rawOrder = String(row[headerOrderIdx] || '').trim();
-            if (/^JL/i.test(rawJl) && rawOrder.length >= 8) {
-              jl = rawJl;
+          if (headerOrderIdx !== -1 && headerJlIdx !== -1 && r > headerRowIdx) {
+            const rawJl = String(row[headerJlIdx] ?? '').trim();
+            const rawOrder = String(row[headerOrderIdx] ?? '').trim();
+            if (/^(JL|RJ)[\/\-_]?\d+/i.test(rawJl) && rawOrder.length >= 8) {
               const cleanOrder = rawOrder.replace(/\([0-9\-\.]+\)/g, '').trim().split(/\s+/)[0];
-              if (cleanOrder && cleanOrder.length >= 8 && !cleanOrder.toUpperCase().includes('DPP')) {
+              if (
+                cleanOrder &&
+                cleanOrder.length >= 8 &&
+                !/^(JL|RJ|DPP)[\/\-_]/i.test(cleanOrder) &&
+                !cleanOrder.toUpperCase().includes('DPP')
+              ) {
+                jl = rawJl;
                 orderNumber = cleanOrder;
               }
             }
@@ -1411,25 +1448,33 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           // Pendekatan 2: Universal Pattern Search (seperti Kartu Piutang Jaya Mandiri / dendy asoy)
           if (!jl || !orderNumber) {
             for (let c = 0; c < row.length; c++) {
-              const cell = row[c];
-              if (typeof cell === 'string') {
-                const val = cell.trim();
-                if (/^JL[\/\-_]?[0-9]+/i.test(val)) {
-                  jl = val;
-                }
-                if (val.includes('(1-') || /^[0-9A-Za-z]{12,25}$/.test(val)) {
-                  const stripped = val.replace(/\([0-9\-\.]+\)/g, '').trim();
-                  const token = stripped.split(/\s+/)[0];
-                  if (
-                    token &&
-                    token.length >= 10 &&
-                    !token.toUpperCase().includes('DPP') &&
-                    !token.toUpperCase().includes('SALDO') &&
-                    !token.toUpperCase().includes('SHOPEE') &&
-                    !token.toUpperCase().includes('TIKTOK')
-                  ) {
-                    orderNumber = token;
-                  }
+              const rawCell = row[c];
+              if (rawCell === null || rawCell === undefined || rawCell === '') continue;
+              const val = String(rawCell).trim();
+              if (!val) continue;
+
+              if (/^JL[\/\-_]?[0-9]+/i.test(val)) {
+                jl = val;
+                continue;
+              }
+
+              if (/^(JL|RJ|DPP)[\/\-_]/i.test(val) || /^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}$/.test(val)) {
+                continue;
+              }
+
+              if (val.includes('(1-') || /^[0-9A-Za-z]{10,25}$/.test(val)) {
+                const stripped = val.replace(/\([0-9\-\.]+\)/g, '').trim();
+                const token = stripped.split(/\s+/)[0];
+                if (
+                  token &&
+                  token.length >= 10 &&
+                  !/^(JL|RJ|DPP)/i.test(token) &&
+                  !token.toUpperCase().includes('DPP') &&
+                  !token.toUpperCase().includes('SALDO') &&
+                  !token.toUpperCase().includes('SHOPEE') &&
+                  !token.toUpperCase().includes('TIKTOK')
+                ) {
+                  orderNumber = token;
                 }
               }
             }
@@ -3046,6 +3091,17 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                     </p>
                   </div>
                 )}
+
+                <div>
+                  <label className="block font-bold text-slate-700 uppercase mb-1">No. JL (Faktur Penjualan)</label>
+                  <input
+                    type="text"
+                    value={editForm.data.jl_number}
+                    onChange={(e) => editForm.setData('jl_number', e.target.value)}
+                    placeholder="Misal: JL/00100730"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono focus:outline-none focus:border-[#0B132B]"
+                  />
+                </div>
 
                 <div>
                   <label className="block font-bold text-slate-700 uppercase mb-1">Status Gudang (INFO GDG)</label>

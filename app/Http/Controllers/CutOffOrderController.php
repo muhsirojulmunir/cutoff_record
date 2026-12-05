@@ -1042,19 +1042,62 @@ XML;
         $hasProcessedAt        = Schema::hasColumn('cut_off_orders', 'processed_at');
 
         $inserted = 0;
+        $updated = 0;
+        $rejected = 0;
         $batch = [];
         $now = now();
+
+        $incomingOrderNos = [];
+        foreach ($rows as $r) {
+            if (! empty($r['order_number'])) {
+                $incomingOrderNos[] = strtoupper(trim((string) $r['order_number']));
+            }
+        }
+        $existingByUpperOrder = [];
+        if (! empty($incomingOrderNos)) {
+            $existingRows = CutOffOrder::query()
+                ->whereIn(DB::raw('UPPER(TRIM(order_number))'), array_values(array_unique($incomingOrderNos)))
+                ->get()
+                ->groupBy(fn ($item) => strtoupper(trim((string) $item->order_number)));
+            foreach ($existingRows as $key => $group) {
+                $existingByUpperOrder[$key] = $group;
+            }
+        }
 
         foreach ($rows as $r) {
             if (empty($r['order_number'])) {
                 continue;
             }
 
+            $orderNumber = trim((string) $r['order_number']);
+            $channel = ! empty($r['channel']) ? trim((string) $r['channel']) : 'MANUAL';
+            if (self::isCorruptedOrderRow($orderNumber, $channel)) {
+                $rejected++;
+                continue;
+            }
+
+            $orderKey = strtoupper($orderNumber);
+            if (isset($existingByUpperOrder[$orderKey])) {
+                $updateFields = [];
+                foreach (['jl_number', 'dpp_number', 'sheet_dpp', 'info_gudang', 'sku_pengganti', 'keterangan_solutif', 'order_status', 'shipping_courier'] as $field) {
+                    if (array_key_exists($field, $r) && trim((string) $r[$field]) !== '') {
+                        $updateFields[$field] = trim((string) $r[$field]);
+                    }
+                }
+                if (! empty($updateFields)) {
+                    foreach ($existingByUpperOrder[$orderKey] as $existingRow) {
+                        $existingRow->update($updateFields);
+                        $updated++;
+                    }
+                }
+                continue;
+            }
+
             $rowPayload = [
                 'order_date'             => !empty($r['order_date']) ? $r['order_date'] : $now->toDateString(),
-                'channel'                => !empty($r['channel']) ? $r['channel'] : 'MANUAL',
-                'order_number'           => $r['order_number'],
-                'jl_number'              => $r['jl_number'] ?? null,
+                'channel'                => $channel,
+                'order_number'           => $orderNumber,
+                'jl_number'              => ! empty($r['jl_number']) ? trim((string) $r['jl_number']) : null,
                 'buyer_username'         => $r['buyer_username'] ?? null,
                 'shipping_courier'       => $r['shipping_courier'] ?? null,
                 'sku_utama'              => $r['sku_utama'] ?? null,
@@ -1100,7 +1143,26 @@ XML;
             $inserted += count($batch);
         }
 
-        return back()->with('success', "Berhasil mengimpor {$inserted} data pesanan ke dalam database.");
+        if ($inserted > 0 || $updated > 0) {
+            CutOffOrder::bumpCacheVersion();
+        }
+
+        if ($inserted === 0 && $updated === 0 && $rejected > 0) {
+            return back()->with('error', 'Upload Excel ditolak karena kolom/nomor pesanan tidak sesuai format Cut Off (terdeteksi nomor JL/RJ atau tanggal di kolom Toko). Gunakan tombol "Import No. JL" untuk update nomor JL.');
+        }
+
+        $msgParts = [];
+        if ($inserted > 0) {
+            $msgParts[] = "{$inserted} pesanan baru";
+        }
+        if ($updated > 0) {
+            $msgParts[] = "{$updated} pesanan diperbarui";
+        }
+        $msg = empty($msgParts)
+            ? 'Tidak ada perubahan data baru.'
+            : 'Berhasil memproses ' . implode(' & ', $msgParts) . '.';
+
+        return back()->with('success', $msg);
     }
 
     /**
@@ -1116,24 +1178,31 @@ XML;
         ]);
 
         $items = $validated['items'];
-        $orderNumbers = array_values(array_unique(array_filter(array_map(fn ($i) => trim($i['order_number']), $items))));
+        $orderNumbersUpper = array_values(array_unique(array_filter(array_map(
+            fn ($i) => strtoupper(trim((string) $i['order_number'])),
+            $items
+        ))));
 
-        // Ambil data pesanan yang cocok dari DB
-        $dbOrders = CutOffOrder::query()
-            ->whereIn('order_number', $orderNumbers)
-            ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'jl_number', 'order_status'])
-            ->keyBy('order_number');
+        // Ambil data pesanan yang cocok dari DB (pencocokan trim + case-insensitive)
+        $dbOrders = collect();
+        if (! empty($orderNumbersUpper)) {
+            $dbOrders = CutOffOrder::query()
+                ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $orderNumbersUpper)
+                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'jl_number', 'order_status'])
+                ->keyBy(fn ($o) => strtoupper(trim((string) $o->order_number)));
+        }
 
         $matched = [];
         $unmatched = [];
         $totalChanged = 0;
 
         foreach ($items as $item) {
-            $orderNo = trim($item['order_number']);
-            $newJl   = trim($item['jl_number']);
+            $orderNo = trim((string) $item['order_number']);
+            $orderKey = strtoupper($orderNo);
+            $newJl   = trim((string) $item['jl_number']);
 
-            if (isset($dbOrders[$orderNo])) {
-                $db = $dbOrders[$orderNo];
+            if (isset($dbOrders[$orderKey])) {
+                $db = $dbOrders[$orderKey];
                 $currentJl = $db->jl_number;
                 $isChanged = ($currentJl !== $newJl);
                 if ($isChanged) {
@@ -1142,7 +1211,7 @@ XML;
 
                 $matched[] = [
                     'id'             => $db->id,
-                    'order_number'   => $orderNo,
+                    'order_number'   => $db->order_number,
                     'channel'        => $db->channel,
                     'buyer_username' => $db->buyer_username,
                     'sku_utama'      => $db->sku_utama,
@@ -1191,10 +1260,10 @@ XML;
 
         DB::transaction(function () use ($items, &$updatedCount) {
             foreach ($items as $item) {
-                $orderNumber = trim($item['order_number']);
-                $jlNumber    = trim($item['jl_number']);
+                $orderNumber = strtoupper(trim((string) $item['order_number']));
+                $jlNumber    = trim((string) $item['jl_number']);
 
-                $affected = CutOffOrder::where('order_number', $orderNumber)
+                $affected = CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
                     ->update([
                         'jl_number' => $jlNumber,
                     ]);
@@ -1203,7 +1272,13 @@ XML;
             }
         });
 
-        return back()->with('success', "Berhasil memperbarui Nomor JL untuk {$updatedCount} pesanan.");
+        if ($updatedCount > 0) {
+            CutOffOrder::bumpCacheVersion();
+
+            return back()->with('success', "Berhasil memperbarui Nomor JL untuk {$updatedCount} pesanan.");
+        }
+
+        return back()->with('error', 'Tidak ada pesanan yang diperbarui karena nomor pesanan tidak ditemukan di database.');
     }
 
     /**
@@ -1217,6 +1292,7 @@ XML;
 
         // Status Pesanan dan Ekspedisi dikunci (hanya sinkron dari marketplace / data awal, tidak bisa diubah lewat edit)
         $validated = $request->validate([
+            'jl_number'              => ['nullable', 'string', 'max:100'],
             'info_gudang'            => ['nullable', 'string', 'max:100'],
             'sku_pengganti'          => ['nullable', 'string', 'max:150'],
             'variation_name'         => ['nullable', 'string', 'max:255'],
@@ -1225,6 +1301,11 @@ XML;
             'marketplace_net_payout' => ['nullable', 'numeric'],
             'recheck_qty'            => ['nullable', 'integer'],
         ]);
+
+        if (array_key_exists('jl_number', $validated)) {
+            $jlTrimmed = trim((string) ($validated['jl_number'] ?? ''));
+            $validated['jl_number'] = $jlTrimmed !== '' ? $jlTrimmed : null;
+        }
 
         $cutOffOrder->update($validated);
 
@@ -1391,13 +1472,10 @@ XML;
             }
 
             $orderNumber = trim((string) $r['order_number']);
-            $channelUpper = strtoupper(trim((string) ($r['channel'] ?? '')));
+            $channel = trim((string) ($r['channel'] ?? ''));
 
-            // Tolak baris yang jelas-jelas hasil salah ketik/geser kolom di sheet (misal No. JL masuk ke kolom No. Pesanan atau channel berisi angka "1")
-            if (
-                preg_match('/^(JL[\/\-_]|TEST\-)/i', $orderNumber) === 1
-                || ($channelUpper !== '' && preg_match('/^\d+$/', $channelUpper) === 1)
-            ) {
+            // Tolak baris yang jelas-jelas hasil salah ketik/geser kolom di sheet (misal No. JL/RJ masuk ke kolom No. Pesanan atau channel berisi angka/tanggal)
+            if (self::isCorruptedOrderRow($orderNumber, $channel)) {
                 continue;
             }
             $rawDateStr = !empty($r['order_date']) ? trim((string) $r['order_date']) : $todayWib;
@@ -1899,8 +1977,10 @@ XML;
 
         $schemaCacheKey = 'cut_off_processed_at_schema_v2';
         $cleanupCacheKey = 'cut_off_processed_at_cleanup_v3';
+        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v1';
         $hasSchemaCache = false;
         $hasCleanupCache = false;
+        $hasCorruptedCleanupCache = false;
         $store = null;
 
         if (! app()->runningUnitTests()) {
@@ -1908,12 +1988,13 @@ XML;
                 $store = \Illuminate\Support\Facades\Cache::store('file');
                 $hasSchemaCache = $store->get($schemaCacheKey) === true;
                 $hasCleanupCache = $store->get($cleanupCacheKey) === true;
+                $hasCorruptedCleanupCache = $store->get($corruptedCleanupKey) === true;
             } catch (\Throwable) {
                 $store = null;
             }
         }
 
-        if ($hasSchemaCache && $hasCleanupCache) {
+        if ($hasSchemaCache && $hasCleanupCache && $hasCorruptedCleanupCache) {
             return;
         }
 
@@ -1921,7 +2002,7 @@ XML;
         $acquiredLock = true;
         if ($store !== null) {
             try {
-                $acquiredLock = $store->add('cut_off_init_running_v3', true, 45);
+                $acquiredLock = $store->add('cut_off_init_running_v4', true, 45);
             } catch (\Throwable) {
                 $acquiredLock = true;
             }
@@ -1948,10 +2029,15 @@ XML;
                 }
             }
 
+            if (! $hasCorruptedCleanupCache && ! app()->runningUnitTests()) {
+                self::softDeleteCorruptedImportRows();
+            }
+
             if (! app()->runningUnitTests() && $hasProcessedAt && $store !== null) {
                 try {
                     $store->put($schemaCacheKey, true, 86400);
                     $store->forever($cleanupCacheKey, true);
+                    $store->forever($corruptedCleanupKey, true);
                 } catch (\Throwable) {
                     // Abaikan error tulis cache file
                 }
@@ -2196,5 +2282,67 @@ XML;
         } catch (\Throwable) {
             // Abaikan error sinkronisasi permission sementara
         }
+    }
+
+    /**
+     * Deteksi baris rusak / kolom tergeser (misal No. JL/RJ masuk ke No. Pesanan atau tanggal/angka masuk ke kolom Toko).
+     */
+    private static function isCorruptedOrderRow(string $orderNumber, string $channel): bool
+    {
+        $ord = trim($orderNumber);
+        $ch = trim($channel);
+
+        if ($ord === '' || preg_match('/^(JL|RJ|DPP)[\/\-_]|^TEST\-/i', $ord) === 1) {
+            return true;
+        }
+
+        if ($ch !== '' && (
+            preg_match('/^\d+$/', $ch) === 1
+            || preg_match('/^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}$/', $ch) === 1
+        )) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Soft-delete baris rusak hasil salah upload Excel / geser kolom (JL/RJ/tanggal di Toko).
+     */
+    public static function softDeleteCorruptedImportRows(): int
+    {
+        if (! Schema::hasTable('cut_off_orders')) {
+            return 0;
+        }
+
+        $hasDeletedAt = Schema::hasColumn('cut_off_orders', 'deleted_at');
+        $query = DB::table('cut_off_orders');
+        if ($hasDeletedAt) {
+            $query->whereNull('deleted_at');
+        }
+
+        $query->where(function ($q) {
+            $q->where('order_number', 'like', 'JL/%')
+                ->orWhere('order_number', 'like', 'JL-%')
+                ->orWhere('order_number', 'like', 'RJ/%')
+                ->orWhere('order_number', 'like', 'RJ-%')
+                ->orWhere('order_number', 'like', 'DPP/%')
+                ->orWhere('order_number', 'like', 'TEST-%')
+                ->orWhereIn('channel', ['0', '1'])
+                ->orWhere('channel', 'like', '__-__-__')
+                ->orWhere('channel', 'like', '__-__-____')
+                ->orWhere('channel', 'like', '__/__/__')
+                ->orWhere('channel', 'like', '__/__/____');
+        });
+
+        $affected = $hasDeletedAt
+            ? $query->update(['deleted_at' => now('Asia/Jakarta')->format('Y-m-d H:i:s')])
+            : $query->delete();
+
+        if ($affected > 0) {
+            CutOffOrder::bumpCacheVersion();
+        }
+
+        return $affected;
     }
 }

@@ -764,4 +764,127 @@ class CutOffSyncFromSheetTest extends TestCase
                 ->where('summary.pickup_queue.1.count', 1)
             );
     }
+
+    public function test_jl_import_edit_and_corrupted_upload_protection(): void
+    {
+        $adminRole = Role::firstOrCreate(['name' => 'Admin'], ['description' => 'Admin']);
+        $adminUser = User::create([
+            'name'     => 'Admin JL',
+            'email'    => 'admin-jl@test.local',
+            'password' => Hash::make('password'),
+            'role_id'  => $adminRole->id,
+            'status'   => 'active',
+        ]);
+
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+
+        $order1 = CutOffOrder::create([
+            'channel'      => 'SH',
+            'order_number' => '261205ABC12345',
+            'order_date'   => $today . ' 09:00:00',
+            'processed_at' => $today . ' 09:05:00',
+            'order_status' => 'Diproses',
+            'qty'          => 1,
+        ]);
+        $order2 = CutOffOrder::create([
+            'channel'      => 'TT',
+            'order_number' => '587560466432820870',
+            'order_date'   => $today . ' 09:10:00',
+            'processed_at' => $today . ' 09:15:00',
+            'order_status' => 'Menunggu Pickup',
+            'qty'          => 1,
+        ]);
+
+        // 1. Upload Excel korup (RJ/..., JL/..., channel berupa tanggal 05-12-26) wajib ditolak
+        $this->actingAs($adminUser)
+            ->post('/cut-off-orders/import', [
+                'rows' => [
+                    [
+                        'channel'       => '05-12-26',
+                        'order_number'  => 'RJ/00019440',
+                        'sku_pengganti' => '94004407',
+                        'order_status'  => 'Dikirim',
+                        'dpp_number'    => '-1875',
+                    ],
+                    [
+                        'channel'       => '05-12-26',
+                        'order_number'  => 'JL/00100730',
+                        'sku_pengganti' => '94015657',
+                        'order_status'  => 'Dikirim',
+                        'dpp_number'    => '153750',
+                    ],
+                ],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        $this->assertDatabaseMissing('cut_off_orders', ['order_number' => 'RJ/00019440']);
+        $this->assertDatabaseMissing('cut_off_orders', ['order_number' => 'JL/00100730']);
+
+        // 2. syncFromSheet juga wajib menolak baris RJ/... atau channel tanggal
+        config(['services.cron.sync_token' => 'test-token']);
+        $this->postJson('/api/cutoff/sync-sheet', [
+            'secret_token' => 'test-token',
+            'rows'         => [
+                ['channel' => '05-12-26', 'order_number' => 'RJ/00019439', 'qty' => 1],
+                ['channel' => 'SH', 'order_number' => '261205ABC12345', 'shipping_courier' => 'SPX Hemat'],
+            ],
+        ])->assertOk();
+        $this->assertDatabaseMissing('cut_off_orders', ['order_number' => 'RJ/00019439']);
+
+        // 3. Preview & Import No. JL mencocokkan case-insensitive dan memperbarui jl_number
+        $this->actingAs($adminUser)
+            ->postJson('/cut-off-orders/import-jl/preview', [
+                'items' => [
+                    ['order_number' => '261205abc12345', 'jl_number' => 'JL/00100730'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('total_matched', 1)
+            ->assertJsonPath('matched.0.order_number', '261205ABC12345');
+
+        $this->actingAs($adminUser)
+            ->post('/cut-off-orders/import-jl', [
+                'items' => [
+                    ['order_number' => '261205abc12345', 'jl_number' => 'JL/00100730'],
+                ],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('JL/00100730', $order1->fresh()->jl_number);
+
+        // 4. Edit modal (PUT /cut-off-orders/{id}) bisa mengisi No. JL secara langsung
+        $this->actingAs($adminUser)
+            ->put("/cut-off-orders/{$order2->id}", [
+                'jl_number' => 'JL/00100729',
+            ])
+            ->assertRedirect();
+
+        $this->assertSame('JL/00100729', $order2->fresh()->jl_number);
+
+        // 5. softDeleteCorruptedImportRows membersihkan baris korup lama tanpa menghapus pesanan valid
+        \Illuminate\Support\Facades\DB::table('cut_off_orders')->insert([
+            'channel'       => '05-12-26',
+            'order_number'  => 'RJ/00019440',
+            'order_date'    => $today,
+            'processed_at'  => $today . ' 16:54:00',
+            'order_status'  => 'Dikirim',
+            'created_at'    => now(),
+            'updated_at'    => now(),
+        ]);
+        \Illuminate\Support\Facades\DB::table('cut_off_orders')->insert([
+            'channel'       => '05-12-26',
+            'order_number'  => 'JL/00100728',
+            'order_date'    => $today,
+            'processed_at'  => $today . ' 16:54:00',
+            'order_status'  => 'Dikirim',
+            'created_at'    => now(),
+            'updated_at'    => now(),
+        ]);
+
+        $cleaned = \App\Http\Controllers\CutOffOrderController::softDeleteCorruptedImportRows();
+        $this->assertSame(2, $cleaned);
+        $this->assertSame(2, CutOffOrder::query()->count());
+    }
 }
