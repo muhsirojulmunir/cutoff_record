@@ -882,9 +882,21 @@ class CutOffSyncFromSheetTest extends TestCase
             'created_at'    => now(),
             'updated_at'    => now(),
         ]);
+        \Illuminate\Support\Facades\DB::table('cut_off_orders')->insert([
+            'channel'       => 'Tanggal',
+            'order_number'  => 'Nomor Bukti',
+            'sku_utama'     => 'Kredit',
+            'sku_pengganti' => 'Saldo',
+            'dpp_number'    => 'Debet',
+            'order_date'    => $today,
+            'processed_at'  => $today . ' 16:54:00',
+            'order_status'  => 'Dikirim',
+            'created_at'    => now(),
+            'updated_at'    => now(),
+        ]);
 
         $cleaned = \App\Http\Controllers\CutOffOrderController::softDeleteCorruptedImportRows();
-        $this->assertSame(2, $cleaned);
+        $this->assertSame(3, $cleaned);
         $this->assertSame(2, CutOffOrder::query()->count());
     }
 }

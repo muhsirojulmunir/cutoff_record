@@ -1977,7 +1977,7 @@ XML;
 
         $schemaCacheKey = 'cut_off_processed_at_schema_v2';
         $cleanupCacheKey = 'cut_off_processed_at_cleanup_v3';
-        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v1';
+        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v2';
         $hasSchemaCache = false;
         $hasCleanupCache = false;
         $hasCorruptedCleanupCache = false;
@@ -2296,8 +2296,13 @@ XML;
             return true;
         }
 
+        if (in_array(strtolower($ord), ['nomor bukti', 'no. bukti', 'no bukti', 'nomor faktur', 'no. faktur', 'no faktur'], true)) {
+            return true;
+        }
+
         if ($ch !== '' && (
-            preg_match('/^\d+$/', $ch) === 1
+            in_array(strtolower($ch), ['tanggal', 'tgl', 'date'], true)
+            || preg_match('/^\d+$/', $ch) === 1
             || preg_match('/^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}$/', $ch) === 1
         )) {
             return true;
@@ -2328,7 +2333,8 @@ XML;
                 ->orWhere('order_number', 'like', 'RJ-%')
                 ->orWhere('order_number', 'like', 'DPP/%')
                 ->orWhere('order_number', 'like', 'TEST-%')
-                ->orWhereIn('channel', ['0', '1'])
+                ->orWhereIn('order_number', ['Nomor Bukti', 'No. Bukti', 'No Bukti', 'Nomor Faktur', 'No. Faktur', 'No Faktur'])
+                ->orWhereIn('channel', ['0', '1', 'Tanggal', 'Tgl', 'Date'])
                 ->orWhere('channel', 'like', '__-__-__')
                 ->orWhere('channel', 'like', '__-__-____')
                 ->orWhere('channel', 'like', '__/__/__')
