@@ -89,6 +89,23 @@ class User extends Authenticatable
     }
 
     /**
+     * Check if user can see global Instant/Sameday unprocessed order alerts.
+     */
+    public function canViewInstantOrderAlerts(): bool
+    {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        $roleName = strtolower(trim((string) ($this->role?->name ?? '')));
+        if (in_array($roleName, ['super admin', 'admin', 'pic', 'pic gudang'], true)) {
+            return true;
+        }
+
+        return $this->hasPermission('orders.shopee') || $this->hasPermission('orders.tiktok');
+    }
+
+    /**
      * Check if user account is active.
      */
     public function isActive(): bool

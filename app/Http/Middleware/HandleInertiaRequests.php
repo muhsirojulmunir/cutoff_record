@@ -89,6 +89,15 @@ class HandleInertiaRequests extends Middleware
                     'critical' => $critical,
                 ];
             },
+            // Pengingat global pesanan Instan/Sameday yang belum diproses (Admin, Super Admin, PIC, PIC Gudang)
+            'instantOrders' => function () use ($request): array {
+                $currentUser = $request->user();
+                if (! ($currentUser?->canViewInstantOrderAlerts() ?? false)) {
+                    return ['total' => 0, 'shopee_count' => 0, 'tiktok_count' => 0, 'items' => []];
+                }
+
+                return app(\App\Services\InstantOrderAlertService::class)->getPendingSummary();
+            },
         ];
     }
 }

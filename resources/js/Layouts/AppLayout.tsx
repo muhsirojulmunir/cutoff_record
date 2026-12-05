@@ -2,6 +2,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import { ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import NotificationBell from '../Components/NotificationBell';
+import InstantOrderAlertBanner from '../Components/InstantOrderAlertBanner';
 import SideChatDock from '../Components/CustomerService/SideChatDock';
 import MobileBottomNav from '../Components/MobileBottomNav';
 import DirekturMobileNav from '../Components/DirekturMobileNav';
@@ -300,7 +301,7 @@ function readInitialOpenGroups(currentPath: string): Record<string, boolean> {
 }
 
 export default function AppLayout({ children, headerRight }: Props) {
-  const { props: { auth, workQueue }, url } = usePage<PageProps>();
+  const { props: { auth, workQueue, instantOrders }, url } = usePage<PageProps>();
   const user = auth.user;
   const queue = workQueue ?? { items: [], total: 0, critical: 0 };
   const permissions = user?.permissions ?? [];
@@ -308,6 +309,14 @@ export default function AppLayout({ children, headerRight }: Props) {
     user?.is_super_admin ||
     user?.role?.name === 'Super Admin' ||
     user?.roles?.includes('Super Admin')
+  );
+  const roleNameLower = String(user?.role?.name ?? '').trim().toLowerCase();
+  const canSeeInstantAlerts = Boolean(
+    isSuperAdmin ||
+    ['admin', 'pic', 'pic gudang'].includes(roleNameLower) ||
+    (Array.isArray(user?.roles) && user.roles.some((r) => ['admin', 'pic', 'pic gudang'].includes(String(r).trim().toLowerCase()))) ||
+    permissions.includes('orders.shopee') ||
+    permissions.includes('orders.tiktok')
   );
   const isKreatif = Boolean(
     user?.role?.name === 'Kreatif' ||
@@ -819,6 +828,7 @@ export default function AppLayout({ children, headerRight }: Props) {
 
         {/* Page content */}
         <main className={`flex-1 min-h-0 p-3 sm:p-6 lg:p-8 overflow-y-auto sidebar-scroll bg-slate-50 ${isKreatif || isDirektur ? 'pb-24 md:pb-8' : ''}`}>
+          <InstantOrderAlertBanner initialSummary={instantOrders} enabled={canSeeInstantAlerts} />
           <div key={currentPath} className={justLoggedIn ? 'anim-zoom-in anim-d2' : 'page-enter'}>
             {children}
           </div>

@@ -57,6 +57,25 @@ export interface WorkQueue {
   critical: number;
 }
 
+export interface InstantOrderAlertItem {
+  channel: 'shopee' | 'tiktok';
+  order_sn: string;
+  buyer_username: string | null;
+  shipping_carrier: string;
+  product_summary: string;
+  total_qty: number;
+  order_created_at: string | null;
+  ship_by_date: string | null;
+  process_url: string;
+}
+
+export interface InstantOrderAlerts {
+  total: number;
+  shopee_count: number;
+  tiktok_count: number;
+  items: InstantOrderAlertItem[];
+}
+
 export interface PageProps {
   auth: {
     user: AuthUser | null;
@@ -66,6 +85,7 @@ export interface PageProps {
     error?: string | null;
   };
   workQueue: WorkQueue;
+  instantOrders?: InstantOrderAlerts;
   errors?: Record<string, string>;
   [key: string]: unknown;
 }

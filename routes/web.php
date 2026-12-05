@@ -199,6 +199,16 @@ Route::middleware('auth')->group(function () {
     Route::get('/tiktok-orders/{orderSn}/waybill-a4', [\App\Http\Controllers\TiktokOrderController::class, 'printWaybill'])->name('tiktok-orders.waybill');
     Route::post('/tiktok-orders/{orderSn}/handle-cancel', [\App\Http\Controllers\TiktokOrderController::class, 'handleCancellation'])->name('tiktok-orders.handle-cancel');
 
+    // Polling ringan pengingat global pesanan Instan yang belum diproses
+    Route::get('/instant-orders/alerts', function (\Illuminate\Http\Request $request) {
+        $user = $request->user();
+        if (! ($user?->canViewInstantOrderAlerts() ?? false)) {
+            return response()->json(['total' => 0, 'shopee_count' => 0, 'tiktok_count' => 0, 'items' => []]);
+        }
+
+        return response()->json(app(\App\Services\InstantOrderAlertService::class)->getPendingSummary());
+    })->name('instant-orders.alerts');
+
     // Integrasi TikTok Shop Open API
     Route::get('/marketplace/tiktok', [\App\Http\Controllers\TiktokIntegrationController::class, 'index'])->name('tiktok.index');
     Route::post('/marketplace/tiktok/credentials', [\App\Http\Controllers\TiktokIntegrationController::class, 'saveCredentials'])->name('tiktok.credentials');
