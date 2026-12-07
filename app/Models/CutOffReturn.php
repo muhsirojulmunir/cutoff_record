@@ -675,6 +675,10 @@ class CutOffReturn extends Model
         if (in_array($logisticsStatus, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true)) {
             $detectedLogisticsStatus = $logisticsStatus;
         }
+        $transitUpper = strtoupper(trim((string) ($raw['_transit_status'] ?? '')));
+        if (! $detectedLogisticsStatus && in_array($transitUpper, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true)) {
+            $detectedLogisticsStatus = $transitUpper;
+        }
         if (! $detectedLogisticsStatus) {
             foreach ($pkgList as $pkg) {
                 $pkgLog = strtoupper(trim((string) ($pkg['logistics_status'] ?? $pkg['status'] ?? '')));
@@ -686,20 +690,57 @@ class CutOffReturn extends Model
         }
 
         $isCancelledOrInCancel = in_array($orderStatus, ['CANCELLED', 'IN_CANCEL'], true);
+        $trackingEvents = is_array($raw['_tracking_events'] ?? null) ? $raw['_tracking_events'] : [];
+        $trackingTexts  = [];
+        $hasCourierTracking = false;
+        foreach ($trackingEvents as $ev) {
+            if (! is_array($ev)) {
+                continue;
+            }
+            $evStage = strtoupper(trim((string) ($ev['stage'] ?? $ev['logistics_status'] ?? '')));
+            $evDesc  = trim((string) ($ev['description'] ?? $ev['desc'] ?? $ev['status'] ?? $ev['event'] ?? ''));
+            if (! $detectedLogisticsStatus && in_array($evStage, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true)) {
+                $detectedLogisticsStatus = $evStage;
+            }
+            if ($evDesc !== '') {
+                $trackingTexts[] = $evDesc;
+                $evLower = strtolower($evDesc);
+                $isPrePickupOnly = str_contains($evLower, 'order placed')
+                    || str_contains($evLower, 'awaiting pickup')
+                    || str_contains($evLower, 'awaiting collection')
+                    || str_contains($evLower, 'label created')
+                    || str_contains($evLower, 'sender is preparing')
+                    || str_contains($evLower, 'pesanan dibuat');
+                if (! $isPrePickupOnly) {
+                    $hasCourierTracking = true;
+                }
+            } elseif ($evStage !== '' && ! in_array($evStage, ['ORDER_PLACED', 'AWAITING_COLLECTION', 'AWAITING_PICKUP', 'READY_TO_SHIP'], true)) {
+                $trackingTexts[] = $evStage;
+                $hasCourierTracking = true;
+            }
+        }
+        if ($transitUpper !== '' && ! in_array($transitUpper, ['ORDER_PLACED', 'AWAITING_COLLECTION', 'AWAITING_PICKUP', 'READY_TO_SHIP', 'FULFILLMENT_BY_SELLER'], true)) {
+            $trackingTexts[] = $transitUpper;
+            $hasCourierTracking = true;
+        }
+
         $hasCourierPickup = ! empty($raw['collection_time'])
             || ! empty($raw['delivery_time'])
-            || ! empty($raw['pickup_done_time']);
+            || ! empty($raw['pickup_done_time'])
+            || $hasCourierTracking;
 
         $reasonParts = array_filter([
             $order->cancel_reason ?? null,
             $order->buyer_cancel_reason ?? null,
             $raw['cancel_reason'] ?? null,
             $raw['buyer_cancel_reason'] ?? null,
+            $raw['cancellation']['cancel_reason'] ?? null,
             $raw['order_substatus'] ?? null,
             $raw['reverse_logistics_status'] ?? null,
+            $trackingTexts[0] ?? null,
         ]);
         $reasonText = trim(implode(' | ', array_unique(array_map('strval', $reasonParts))));
-        $reasonLower = strtolower($reasonText);
+        $reasonLower = strtolower($reasonText . ' ' . implode(' ', $trackingTexts));
 
         $isUnpaidCancel = ! $hasCourierPickup && (
             str_contains($reasonLower, 'unpaid')
@@ -715,7 +756,10 @@ class CutOffReturn extends Model
             foreach ([
                 'delivery failed',
                 'failed delivery',
+                'delivery attempt',
+                'unable to deliver',
                 'gagal kirim',
+                'gagal terkirim',
                 'pengantaran gagal',
                 'tidak terkirim',
                 'undeliverable',
@@ -723,12 +767,20 @@ class CutOffReturn extends Model
                 'paket hilang',
                 'returned to seller',
                 'return to seller',
+                'return_to_sender',
+                'package_returned',
+                'package return',
                 'dikembalikan kepada penjual',
                 'dikembalikan ke penjual',
+                'dikembalikan',
                 'buyer refused',
+                'receiver refused',
                 'ditolak pembeli',
+                'shipping_issue',
                 'logistics',
                 'logistik',
+                'carrier',
+                'courier',
                 'kurir',
                 'lost',
             ] as $kw) {

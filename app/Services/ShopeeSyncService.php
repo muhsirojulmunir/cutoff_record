@@ -2137,7 +2137,7 @@ class ShopeeSyncService
         $ordersLinkedCount = 0;
 
         \Illuminate\Support\Facades\DB::transaction(function () use (
-            $allReturns, &$createdCount, &$updatedCount, &$ordersLinkedCount
+            $account, $timeFrom, $allReturns, &$createdCount, &$updatedCount, &$ordersLinkedCount
         ) {
             $lastNoUrut = (int) (CutOffReturn::max('no_urut') ?? 0);
 

@@ -539,6 +539,13 @@ class TiktokSyncService
                         $mappedStatus = 'AWAITING_COLLECTION';
                     }
 
+                    $arrangedEpoch = ! empty($order['collection_time'])
+                        ? (int) $order['collection_time']
+                        : (! empty($order['rts_time']) ? (int) $order['rts_time'] : null);
+                    $existingArranged = TiktokOrder::where('tiktok_account_id', $account->id)
+                        ->where('order_sn', $orderId)
+                        ->value('shipping_arranged_at');
+
                     $syncedTiktokOrder = TiktokOrder::updateOrCreate(
                         [
                             'tiktok_account_id' => $account->id,
@@ -570,8 +577,14 @@ class TiktokSyncService
                             'payment_method'         => $paymentMethod,
                             'is_cod'                 => ! empty($order['is_cod']),
                             'total_amount'           => $orderAmount,
+                            'cancel_by'              => $cancelBy,
+                            'cancel_reason'          => $cancelReason,
+                            'buyer_cancel_reason'    => $order['buyer_cancel_reason'] ?? null,
                             'order_created_at'       => $orderDate,
                             'ship_by_date'           => $shipByDate,
+                            'shipping_arranged_at'   => $arrangedEpoch
+                                ? Carbon::createFromTimestamp($arrangedEpoch, 'Asia/Jakarta')
+                                : $existingArranged,
                             'raw_payload'            => json_encode($order),
                             'last_synced_at'         => now(),
                         ]
@@ -836,6 +849,13 @@ class TiktokSyncService
                 $mappedStatus = 'AWAITING_COLLECTION';
             }
 
+            $arrangedEpoch = ! empty($order['collection_time'])
+                ? (int) $order['collection_time']
+                : (! empty($order['rts_time']) ? (int) $order['rts_time'] : null);
+            $existingArranged = TiktokOrder::where('tiktok_account_id', $account->id)
+                ->where('order_sn', (string) ($order['id'] ?? $orderId))
+                ->value('shipping_arranged_at');
+
             $tiktokOrder = TiktokOrder::updateOrCreate(
                 [
                     'tiktok_account_id' => $account->id,
@@ -863,7 +883,13 @@ class TiktokSyncService
                     'payment_method'         => $paymentMethod,
                     'is_cod'                 => ! empty($order['is_cod']),
                     'total_amount'           => $productPrice,
+                    'cancel_by'              => ! empty($order['cancel_user']) ? ucfirst(strtolower((string) $order['cancel_user'])) : null,
+                    'cancel_reason'          => $order['cancel_reason'] ?? $order['cancellation']['cancel_reason'] ?? null,
+                    'buyer_cancel_reason'    => $order['buyer_cancel_reason'] ?? null,
                     'order_created_at'       => $orderDate,
+                    'shipping_arranged_at'   => $arrangedEpoch
+                        ? Carbon::createFromTimestamp($arrangedEpoch, 'Asia/Jakarta')
+                        : $existingArranged,
                     'raw_payload'            => json_encode($order),
                     'last_synced_at'         => now(),
                 ]
@@ -1284,6 +1310,10 @@ class TiktokSyncService
             Log::warning('TikTok Returns API create_time pass notice: ' . $e->getMessage());
         }
 
+        // Pass 3: Tarik pesanan CANCELLED terbaru berdasarkan update_time + cek tracking kurir
+        // agar paket lama (mis. 10-30 hari lalu) yang baru gagal terkirim & dikembalikan langsung tertangkap.
+        $this->refreshRecentCancelledOrdersForLogistics($account, $shopCipher, $timeFrom, $timeTo);
+
         CutOffReturn::ensureReturnStageSchema();
 
         $createdCount = 0;
@@ -1291,7 +1321,7 @@ class TiktokSyncService
         $ordersLinkedCount = 0;
 
         DB::transaction(function () use (
-            $allReturns, $timeFrom, $timeTo,
+            $account, $allReturns, $timeFrom, $timeTo,
             &$createdCount, &$updatedCount, &$ordersLinkedCount
         ) {
             $lastNoUrut = (int) (CutOffReturn::max('no_urut') ?? 0);
@@ -1479,7 +1509,10 @@ class TiktokSyncService
             }
 
             // 3. Masalah Pengiriman & Logistik (gagal kirim / dikembalikan kepada penjual setelah sempat pickup)
-            $logisticsSince = Carbon::createFromTimestamp($timeFrom - (16 * 86400), 'Asia/Jakarta')->startOfDay();
+            $logisticsSince = Carbon::createFromTimestamp(
+                min($timeFrom - (16 * 86400), time() - (30 * 86400)),
+                'Asia/Jakarta'
+            )->startOfDay();
             $logisticsCandidates = TiktokOrder::where('tiktok_account_id', $account->id)
                 ->where(function ($q) use ($logisticsSince) {
                     $q->where('order_created_at', '>=', $logisticsSince)
@@ -1514,6 +1547,216 @@ class TiktokSyncService
             'orders_linked' => $ordersLinkedCount,
             'message'       => "Sinkronisasi Retur TikTok sukses! {$createdCount} retur baru ditambahkan, {$updatedCount} diperbarui, dan {$ordersLinkedCount} pesanan di Pesanan Cut Off otomatis disinkronkan ke status 'RJ (Retur)'.",
         ];
+    }
+
+    /**
+     * Tarik pesanan CANCELLED terbaru dari TikTok Orders Search API berdasarkan update_time
+     * dan perkaya riwayat tracking kurir agar kasus pengantaran gagal/dikembalikan langsung terdeteksi.
+     */
+    private function refreshRecentCancelledOrdersForLogistics(
+        TiktokAccount $account,
+        string $shopCipher,
+        int $timeFrom,
+        int $timeTo
+    ): void {
+        if (! class_exists(TiktokOrder::class) || ! Schema::hasTable('tiktok_orders')) {
+            return;
+        }
+
+        $lookbackFrom = min($timeFrom, time() - (30 * 86400));
+
+        try {
+            $path = '/order/202309/orders/search';
+            $pageToken = null;
+            $pageCount = 0;
+            $maxPages = 4;
+
+            do {
+                $pageCount++;
+                $queryParams = [
+                    'app_key'     => $account->app_key,
+                    'timestamp'   => (string) time(),
+                    'shop_cipher' => $shopCipher,
+                    'page_size'   => '50',
+                ];
+                $bodyPayload = [
+                    'order_status'   => 'CANCELLED',
+                    'update_time_ge' => $lookbackFrom,
+                    'update_time_lt' => $timeTo,
+                    'page_size'      => 50,
+                ];
+                if (! empty($pageToken)) {
+                    $bodyPayload['page_token'] = $pageToken;
+                }
+                $bodyJson = json_encode($bodyPayload);
+                $queryParams['sign'] = $this->generateSignature($path, $queryParams, $account->app_secret, $bodyJson);
+
+                $response = Http::timeout(20)
+                    ->withHeaders([
+                        'x-tts-access-token' => $account->access_token,
+                        'Content-Type'       => 'application/json',
+                    ])
+                    ->withBody($bodyJson, 'application/json')
+                    ->send('POST', $this->openHost . $path . '?' . http_build_query($queryParams));
+
+                if (! $response->successful()) {
+                    break;
+                }
+                $res = $response->json();
+                if (($res['code'] ?? -1) !== 0) {
+                    break;
+                }
+
+                $orders = $res['data']['orders'] ?? [];
+                foreach ($orders as $order) {
+                    $orderId = (string) ($order['id'] ?? '');
+                    if ($orderId === '') {
+                        continue;
+                    }
+
+                    $lineItems = $order['line_items'] ?? [];
+                    $pkgList   = ! empty($order['package_list']) ? $order['package_list'] : ($order['packages'] ?? []);
+                    $firstPkg  = $pkgList[0] ?? [];
+                    $packageId = $firstPkg['package_id'] ?? $firstPkg['id'] ?? ($lineItems[0]['package_id'] ?? null);
+                    $packageId = (! empty($packageId) && ! str_starts_with((string) $packageId, 'PKG-'))
+                        ? (string) $packageId
+                        : ('PKG-' . $orderId);
+
+                    $shippingCarrier = $order['shipping_provider']
+                        ?? $order['delivery_option_name']
+                        ?? ($firstPkg['shipping_provider_name'] ?? 'J&T Express');
+                    $trackingNumber = $order['tracking_number']
+                        ?? ($firstPkg['tracking_number'] ?? null)
+                        ?? ($firstPkg['tracking_id'] ?? null);
+
+                    $payment = $order['payment'] ?? [];
+                    $orderAmount = (float) ($payment['total_amount'] ?? $payment['original_total_product_price'] ?? 0);
+                    $createTime = $order['create_time'] ?? null;
+                    $orderDate = $createTime
+                        ? Carbon::createFromTimestamp((int) $createTime, 'Asia/Jakarta')->format('Y-m-d H:i:s')
+                        : now('Asia/Jakarta')->toDateTimeString();
+
+                    $recip = $order['recipient_address'] ?? [];
+                    $paymentMethod = $order['payment_method_name'] ?? $payment['payment_method_name'] ?? null;
+                    if (! empty($order['is_cod']) || stripos((string) $paymentMethod, 'cod') !== false) {
+                        $paymentMethod = 'COD (Bayar di Tempat)';
+                    }
+
+                    $existingOrder = TiktokOrder::where('tiktok_account_id', $account->id)
+                        ->where('order_sn', $orderId)
+                        ->first();
+                    $existingRaw = $existingOrder?->raw_payload;
+                    if (is_string($existingRaw)) {
+                        $existingRaw = json_decode($existingRaw, true);
+                    }
+                    if (is_array($existingRaw) && ! empty($existingRaw['_tracking_events'])) {
+                        $order['_tracking_events'] = $existingRaw['_tracking_events'];
+                        if (! empty($existingRaw['_transit_status'])) {
+                            $order['_transit_status'] = $existingRaw['_transit_status'];
+                        }
+                    }
+
+                    $arrangedEpoch = ! empty($order['collection_time'])
+                        ? (int) $order['collection_time']
+                        : (! empty($order['rts_time']) ? (int) $order['rts_time'] : null);
+
+                    TiktokOrder::updateOrCreate(
+                        [
+                            'tiktok_account_id' => $account->id,
+                            'order_sn'          => $orderId,
+                        ],
+                        [
+                            'package_number'       => $packageId,
+                            'order_status'         => strtoupper((string) ($order['order_status'] ?? $order['status'] ?? 'CANCELLED')),
+                            'logistics_status'     => $order['fulfillment_type'] ?? ($existingOrder?->logistics_status),
+                            'shipping_carrier'     => $shippingCarrier,
+                            'tracking_number'      => $trackingNumber,
+                            'buyer_user_id'        => $order['buyer_uid'] ?? null,
+                            'buyer_username'       => $order['buyer_email'] ?? $recip['name'] ?? $order['buyer_uid'] ?? null,
+                            'items_json'           => $this->buildOrderItemsJson($lineItems),
+                            'package_list_json'    => $pkgList,
+                            'payment_method'       => $paymentMethod,
+                            'is_cod'               => ! empty($order['is_cod']),
+                            'total_amount'         => $orderAmount,
+                            'cancel_by'            => ! empty($order['cancel_user']) ? ucfirst(strtolower((string) $order['cancel_user'])) : null,
+                            'cancel_reason'        => $order['cancel_reason'] ?? $order['cancellation']['cancel_reason'] ?? null,
+                            'buyer_cancel_reason'  => $order['buyer_cancel_reason'] ?? null,
+                            'order_created_at'     => $orderDate,
+                            'shipping_arranged_at' => $arrangedEpoch
+                                ? Carbon::createFromTimestamp($arrangedEpoch, 'Asia/Jakarta')
+                                : $existingOrder?->shipping_arranged_at,
+                            'raw_payload'          => json_encode($order),
+                            'last_synced_at'       => now(),
+                        ]
+                    );
+                }
+
+                $pageToken = $res['data']['next_page_token'] ?? null;
+            } while (! empty($pageToken) && $pageCount < $maxPages);
+        } catch (\Throwable $e) {
+            Log::warning('TikTok cancelled orders search notice: ' . $e->getMessage());
+        }
+
+        // Perkaya tracking kurir untuk order CANCELLED ber-resi yang belum punya riwayat tracking
+        try {
+            $sinceDate = Carbon::createFromTimestamp($lookbackFrom, 'Asia/Jakarta')->startOfDay();
+            $needsTracking = TiktokOrder::where('tiktok_account_id', $account->id)
+                ->whereIn('order_status', ['CANCELLED', 'IN_CANCEL'])
+                ->whereNotNull('tracking_number')
+                ->where('tracking_number', '!=', '')
+                ->where(function ($q) use ($sinceDate) {
+                    $q->where('order_created_at', '>=', $sinceDate)
+                      ->orWhere('last_synced_at', '>=', $sinceDate);
+                })
+                ->orderByDesc('id')
+                ->take(30)
+                ->get();
+
+            $fetchedCount = 0;
+            foreach ($needsTracking as $candidate) {
+                if ($fetchedCount >= 20) {
+                    break;
+                }
+                if (CutOffReturn::detectLogisticsIssueFromOrder($candidate) !== null) {
+                    continue;
+                }
+
+                $raw = $candidate->raw_payload;
+                if (is_string($raw)) {
+                    $raw = json_decode($raw, true);
+                }
+                $raw = is_array($raw) ? $raw : [];
+                if (! empty($raw['_tracking_events'])) {
+                    continue;
+                }
+
+                $reasonLower = strtolower((string) ($candidate->cancel_reason ?? $raw['cancel_reason'] ?? ''));
+                $noPickup = empty($raw['collection_time']) && empty($raw['rts_time']) && empty($candidate->shipping_arranged_at);
+                if ($noPickup && (
+                    str_contains($reasonLower, 'unpaid')
+                    || str_contains($reasonLower, 'payment')
+                    || str_contains($reasonLower, 'belum bayar')
+                    || str_contains($reasonLower, 'pembayaran')
+                )) {
+                    continue;
+                }
+
+                $fetchedCount++;
+                $trackData = $this->getOrderTracking($account, (string) $candidate->order_sn);
+                $trackList = $trackData['track_list'] ?? [];
+                if (! empty($trackList) || ! empty($trackData['transit_status'])) {
+                    $raw['_tracking_events'] = $trackList;
+                    if (! empty($trackData['transit_status'])) {
+                        $raw['_transit_status'] = $trackData['transit_status'];
+                    }
+                    $candidate->update([
+                        'raw_payload' => json_encode($raw),
+                    ]);
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('TikTok cancelled order tracking enrich notice: ' . $e->getMessage());
+        }
     }
 
     /**
