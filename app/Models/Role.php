@@ -76,4 +76,25 @@ class Role extends Model
             // Silently handle if table not ready or DB connection issue
         }
     }
+
+    /**
+     * Pastikan permission modul Report (Sales Summary) tersedia di database
+     * dan otomatis terpasang ke role Super Admin (idempotent).
+     */
+    public static function ensureReportPermissionsExist(): void
+    {
+        try {
+            $permSalesSummary = Permission::firstOrCreate(
+                ['name' => 'reports.sales_summary'],
+                ['description' => 'Lihat Report Sales Summary']
+            );
+
+            $superAdminRole = static::where('name', 'Super Admin')->first();
+            if ($superAdminRole) {
+                $superAdminRole->permissions()->syncWithoutDetaching([$permSalesSummary->id]);
+            }
+        } catch (\Throwable) {
+            // Silently handle if table not ready or DB connection issue
+        }
+    }
 }

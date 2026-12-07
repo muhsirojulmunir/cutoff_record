@@ -17,6 +17,7 @@ class RoleController extends Controller
         Gate::authorize('role.view');
 
         Role::ensureKreatifRoleExists();
+        Role::ensureReportPermissionsExist();
 
         $roles = Role::with(['permissions', 'users'])
             ->orderBy('id')
@@ -69,6 +70,11 @@ class RoleController extends Controller
                 'title'       => 'Report Harian Konten',
                 'description' => 'Akses input report konten harian dan verifikasi/review konten',
                 'prefixes'    => ['content_reports.'],
+            ],
+            'laporan' => [
+                'title'       => 'Report & Analitik',
+                'description' => 'Akses laporan ringkasan penjualan dan analitik omzet (Sales Summary)',
+                'prefixes'    => ['reports.'],
             ],
         ];
 

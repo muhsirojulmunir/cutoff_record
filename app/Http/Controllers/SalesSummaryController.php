@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\CutOffOrder;
+use App\Models\Role;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -13,15 +15,8 @@ class SalesSummaryController extends Controller
 {
     public function index(Request $request): Response
     {
-        $user = $request->user();
-        $isSuperAdmin = $user && (
-            (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin())
-            || ($user->role && $user->role->name === 'Super Admin')
-        );
-
-        if (! $isSuperAdmin) {
-            abort(403, 'Hanya Super Admin yang dapat mengakses halaman Sales Summary.');
-        }
+        Role::ensureReportPermissionsExist();
+        Gate::authorize('reports.sales_summary');
 
         Carbon::setLocale('id');
         $now = Carbon::now('Asia/Jakarta');
