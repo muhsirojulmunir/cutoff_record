@@ -405,11 +405,25 @@ class ShopeeOrderService
 
         usort($events, static fn (array $a, array $b): int => $b['update_time'] <=> $a['update_time']);
 
-        if ($localOrder && $logisticsStatus !== '') {
+        if ($localOrder && ($logisticsStatus !== '' || ! empty($events))) {
+            $rawPayload = $localOrder->raw_payload;
+            if (is_string($rawPayload)) {
+                $rawPayload = json_decode($rawPayload, true);
+            }
+            $rawPayload = is_array($rawPayload) ? $rawPayload : [];
+            $rawPayload['_tracking_events'] = $rawEvents ?: $events;
+            if ($logisticsStatus !== '') {
+                $rawPayload['_transit_status'] = $logisticsStatus;
+            }
+            $rawPayload['_tracking_synced_at'] = time();
+
             $updates = [
-                'logistics_status' => $logisticsStatus,
-                'last_synced_at'   => now('Asia/Jakarta'),
+                'raw_payload'    => json_encode($rawPayload),
+                'last_synced_at' => now('Asia/Jakarta'),
             ];
+            if ($logisticsStatus !== '') {
+                $updates['logistics_status'] = $logisticsStatus;
+            }
             if ($logisticsStatus === 'LOGISTICS_PICKUP_DONE' && strtoupper((string) $localOrder->order_status) === 'PROCESSED') {
                 $updates['order_status'] = 'SHIPPED';
             } elseif ($logisticsStatus === 'LOGISTICS_DELIVERY_DONE' && in_array(strtoupper((string) $localOrder->order_status), ['PROCESSED', 'SHIPPED'], true)) {

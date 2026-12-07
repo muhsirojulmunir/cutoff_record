@@ -1147,8 +1147,21 @@ class TiktokOrderService
 
                     usort($events, static fn (array $a, array $b): int => $b['update_time'] <=> $a['update_time']);
 
-                    // Update order lokal dengan no resi dan status ekspedisi terbaru jika ada
-                    $updates = [];
+                    // Update order lokal dengan no resi, status ekspedisi, serta riwayat tracking terbaru
+                    $rawPayload = $order->raw_payload;
+                    if (is_string($rawPayload)) {
+                        $rawPayload = json_decode($rawPayload, true);
+                    }
+                    $rawPayload = is_array($rawPayload) ? $rawPayload : [];
+                    $rawPayload['_tracking_events'] = $apiData['track_list'];
+                    if (! empty($transitStatus)) {
+                        $rawPayload['_transit_status'] = $transitStatus;
+                    }
+                    $rawPayload['_tracking_synced_at'] = time();
+
+                    $updates = [
+                        'raw_payload' => json_encode($rawPayload),
+                    ];
                     if (! empty($trackingNumber) && $order->tracking_number !== $trackingNumber) {
                         $updates['tracking_number'] = $trackingNumber;
                     }
@@ -1158,9 +1171,7 @@ class TiktokOrderService
                     if (! empty($transitStatus) && $order->logistics_status !== $transitStatus) {
                         $updates['logistics_status'] = $transitStatus;
                     }
-                    if (! empty($updates)) {
-                        $order->update($updates);
-                    }
+                    $order->update($updates);
 
                     return [
                         'status'           => 'success',

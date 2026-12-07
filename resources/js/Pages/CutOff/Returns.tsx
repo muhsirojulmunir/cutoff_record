@@ -43,6 +43,17 @@ interface ReturnRow {
   refund_amount?: number | null;
   seller_solution?: string | null;
   seller_center_url?: string | null;
+  shipping_carrier?: string | null;
+  shipping_option?: string | null;
+  latest_tracking_desc?: string | null;
+  latest_tracking_time?: string | null;
+  tracking_synced_at?: string | null;
+  tracking_events?: Array<{
+    update_time: number;
+    update_time_formatted: string;
+    description: string;
+    logistics_status?: string | null;
+  }>;
 }
 
 interface PaginationLinks {
@@ -490,6 +501,20 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
   const [widgetSearch, setWidgetSearch] = useState('');
   const [logisticsViewMode, setLogisticsViewMode] = useState<'active' | 'all'>('active');
   const [showAllWidgetCards, setShowAllWidgetCards] = useState(false);
+  const [refreshingTrackingId, setRefreshingTrackingId] = useState<number | null>(null);
+  const [expandedTrackingId, setExpandedTrackingId] = useState<number | null>(null);
+
+  const handleRefreshTracking = (row: ReturnRow) => {
+    setRefreshingTrackingId(row.id);
+    router.post(
+      `/cut-off-returns/${row.id}/refresh-tracking`,
+      {},
+      {
+        preserveScroll: true,
+        onFinish: () => setRefreshingTrackingId(null),
+      }
+    );
+  };
 
   const [actionModal, setActionModal] = useState<{ row: ReturnRow; action: 'appeal_submitted' | 'no_appeal_needed' } | null>(null);
   const [actionNote, setActionNote] = useState('');
@@ -1482,6 +1507,88 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                                   {copiedField === `resi-${task.id}` && <span className="text-emerald-700 font-sans font-bold">· Tersalin</span>}
                                 </button>
                               )}
+                              {task.shipping_option && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold border ${
+                                    task.shipping_option.toLowerCase().includes('besok') ||
+                                    task.shipping_option.toLowerCase().includes('instant') ||
+                                    task.shipping_option.toLowerCase().includes('hari yang sama')
+                                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
+                                  title="Opsi / layanan pengiriman marketplace"
+                                >
+                                  {task.shipping_carrier ? `${task.shipping_carrier} · ` : ''}
+                                  {task.shipping_option}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {activeWidgetTab === 'logistics_issue' && (
+                            <div className="mt-2 rounded-lg border border-blue-100 bg-blue-50/60 p-2 text-[11px] space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1 font-bold text-blue-900">
+                                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 shrink-0 text-blue-700">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" />
+                                  </svg>
+                                  <span>Posisi Paket Sekarang</span>
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {task.tracking_synced_at && (
+                                    <span className="text-[9px] text-slate-500">Update {task.tracking_synced_at}</span>
+                                  )}
+                                  {canManage && (
+                                    <button
+                                      type="button"
+                                      disabled={refreshingTrackingId === task.id}
+                                      onClick={() => handleRefreshTracking(task)}
+                                      className="px-1.5 py-0.5 rounded bg-white border border-blue-200 hover:bg-blue-100 text-[10px] font-semibold text-blue-800 cursor-pointer disabled:opacity-50"
+                                      title="Tembak API tracking live untuk posisi paket terbaru"
+                                    >
+                                      {refreshingTrackingId === task.id ? 'Cek...' : 'Cek Live'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {task.latest_tracking_desc ? (
+                                <div>
+                                  <p className="text-slate-800 font-medium leading-snug">{task.latest_tracking_desc}</p>
+                                  {task.latest_tracking_time && (
+                                    <p className="text-[10px] text-slate-500 mt-0.5">{task.latest_tracking_time}</p>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="text-[10px] text-slate-500 italic">
+                                  Belum ada riwayat titik lokasi — klik Cek Live untuk menembak API kurir.
+                                </p>
+                              )}
+
+                              {task.tracking_events && task.tracking_events.length > 1 && (
+                                <div className="pt-1 border-t border-blue-100/80">
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedTrackingId((prev) => (prev === task.id ? null : task.id))}
+                                    className="text-[10px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                                  >
+                                    {expandedTrackingId === task.id
+                                      ? 'Sembunyikan riwayat perjalanan'
+                                      : `Lihat ${task.tracking_events.length} riwayat titik perjalanan`}
+                                  </button>
+                                  {expandedTrackingId === task.id && (
+                                    <ul className="mt-1.5 space-y-1 pl-2 border-l-2 border-blue-200">
+                                      {task.tracking_events.map((ev, idx) => (
+                                        <li key={idx} className="text-[10px] text-slate-700">
+                                          <span className="font-semibold text-slate-500 block">{ev.update_time_formatted}</span>
+                                          <span>{ev.description}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           )}
 
@@ -1931,24 +2038,45 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                           if (stage === 'logistics_issue') {
                             return (
                               <div className="mt-1.5 space-y-1.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${
-                                    (row.return_logistics_status || '').toUpperCase() === 'LOGISTICS_RETURNED_TO_SELLER'
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                      : 'bg-amber-50 text-amber-800 border-amber-200'
-                                  }`}
-                                  title="Status pengiriman sesuai marketplace"
-                                >
-                                  Dibatalkan · {getLogisticsStatusLabel(row.return_logistics_status || row.return_status)}
-                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span
+                                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${
+                                      (row.return_logistics_status || '').toUpperCase() === 'LOGISTICS_RETURNED_TO_SELLER'
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    }`}
+                                    title="Status pengiriman sesuai marketplace"
+                                  >
+                                    Dibatalkan · {getLogisticsStatusLabel(row.return_logistics_status || row.return_status)}
+                                  </span>
+                                  {row.shipping_option && (
+                                    <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-sky-50 text-sky-800 border-sky-200 whitespace-nowrap">
+                                      {row.shipping_option}
+                                    </span>
+                                  )}
+                                </div>
+                                {row.latest_tracking_desc && (
+                                  <p className="text-[10px] text-blue-900 bg-blue-50/70 px-2 py-1 rounded border border-blue-100 line-clamp-2" title={row.latest_tracking_desc}>
+                                    <span className="font-semibold">Lokasi:</span> {row.latest_tracking_desc}
+                                    {row.latest_tracking_time ? ` (${row.latest_tracking_time})` : ''}
+                                  </p>
+                                )}
                                 {canManage && (
-                                  <div>
+                                  <div className="flex flex-wrap items-center gap-1">
                                     <button
                                       type="button"
                                       onClick={() => openQuickActionModal(row, 'no_appeal_needed')}
                                       className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer"
                                     >
                                       Tandai Barang Tiba
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={refreshingTrackingId === row.id}
+                                      onClick={() => handleRefreshTracking(row)}
+                                      className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 cursor-pointer disabled:opacity-50"
+                                    >
+                                      {refreshingTrackingId === row.id ? 'Cek...' : 'Cek Lokasi'}
                                     </button>
                                   </div>
                                 )}

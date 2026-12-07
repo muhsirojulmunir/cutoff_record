@@ -3,8 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\CutOffReturn;
+use App\Models\ShopeeAccount;
+use App\Models\ShopeeOrder;
+use App\Models\TiktokAccount;
+use App\Models\TiktokOrder;
+use App\Services\ShopeeOrderService;
+use App\Services\TiktokOrderService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
@@ -19,6 +26,7 @@ class CutOffReturnController extends Controller
     {
         CutOffReturn::ensureReturnStageSchema();
         CutOffReturn::pruneFalseLogisticsIssues();
+        $this->autoRefreshActiveLogisticsTracking();
 
         $filters = $request->only([
             'search',
@@ -426,7 +434,116 @@ class CutOffReturnController extends Controller
     }
 
     /**
-     * Lengkapi nomer JL dan SKU singkat dari tabel cut_off_orders.
+     * Tembak API tracking marketplace (TikTok / Shopee) secara manual untuk 1 baris retur/logistik.
+     */
+    public function refreshTracking(Request $request, CutOffReturn $cutOffReturn): RedirectResponse
+    {
+        if ($request->user() && in_array($request->user()->role?->name, ['Management', 'Direktur'])) {
+            abort(403, 'Akses ditolak. Akun Direktur / Management hanya memiliki izin melihat data (read-only).');
+        }
+
+        $ok = $this->pullLiveTrackingForReturn($cutOffReturn);
+        if ($ok) {
+            CutOffReturn::pruneFalseLogisticsIssues();
+            $label = $cutOffReturn->no_invoice_mp ?: ($cutOffReturn->no_retur ?: $cutOffReturn->id);
+            return back()->with('success', "Posisi & tracking pengiriman #{$label} berhasil diperbarui langsung dari marketplace.");
+        }
+
+        return back()->with('error', 'Belum dapat mengambil tracking live (pastikan akun marketplace terhubung & no. pesanan tersedia).');
+    }
+
+    /**
+     * Auto-refresh tracking kurir (cooldown 10 menit/order) untuk item Masalah Logistik aktif 7 hari
+     * agar Admin langsung melihat lokasi paket terbaru saat membuka halaman.
+     */
+    private function autoRefreshActiveLogisticsTracking(): void
+    {
+        try {
+            $sevenDaysAgo = now('Asia/Jakarta')->subDays(7)->startOfDay()->toDateTimeString();
+            $activeRows = CutOffReturn::query()
+                ->forStage('logistics_issue')
+                ->where(function ($q) {
+                    $q->whereNull('return_logistics_status')
+                      ->orWhere('return_logistics_status', '!=', 'LOGISTICS_RETURNED_TO_SELLER');
+                })
+                ->where(function ($q) use ($sevenDaysAgo) {
+                    $q->whereIn(DB::raw("UPPER(COALESCE(return_logistics_status, ''))"), ['LOGISTICS_RETURNING_TO_SELLER', 'LOGISTICS_LOST'])
+                      ->orWhereRaw('COALESCE(return_shipped_at, tgl_rj, tgl_input_mp) >= ?', [$sevenDaysAgo]);
+                })
+                ->orderByDesc('id')
+                ->take(8)
+                ->get();
+
+            $refreshedAny = false;
+            foreach ($activeRows as $row) {
+                $mp = strtoupper(trim((string) $row->marketplace));
+                $orderSn = trim((string) $row->no_invoice_mp);
+                if ($orderSn === '' || ! in_array($mp, ['TT', 'SH'], true)) {
+                    continue;
+                }
+
+                $cdKey = "logistics_track_cd_{$mp}_{$orderSn}";
+                if (Cache::has($cdKey)) {
+                    continue;
+                }
+                Cache::put($cdKey, true, now()->addMinutes(10));
+
+                if ($this->pullLiveTrackingForReturn($row)) {
+                    $refreshedAny = true;
+                }
+            }
+
+            if ($refreshedAny) {
+                CutOffReturn::pruneFalseLogisticsIssues();
+            }
+        } catch (\Throwable) {
+            // Jangan gagalkan render halaman jika API tracking marketplace sedang lambat/error
+        }
+    }
+
+    private function pullLiveTrackingForReturn(CutOffReturn $row): bool
+    {
+        $mp = strtoupper(trim((string) $row->marketplace));
+        $orderSn = trim((string) $row->no_invoice_mp);
+        if ($orderSn === '') {
+            return false;
+        }
+
+        try {
+            if ($mp === 'TT' && class_exists(TiktokOrder::class)) {
+                $order = TiktokOrder::where('order_sn', $orderSn)->first();
+                $account = ($order?->tiktok_account_id ? TiktokAccount::find($order->tiktok_account_id) : null)
+                    ?? TiktokAccount::whereNotNull('access_token')->where('access_token', '!=', '')->first();
+
+                if (! $account || empty($account->access_token)) {
+                    return false;
+                }
+
+                app(TiktokOrderService::class)->getTrackingInfo($account, $orderSn);
+                return true;
+            }
+
+            if ($mp === 'SH' && class_exists(ShopeeOrder::class)) {
+                $order = ShopeeOrder::where('order_sn', $orderSn)->first();
+                $account = ($order?->shopee_account_id ? ShopeeAccount::find($order->shopee_account_id) : null)
+                    ?? ShopeeAccount::whereNotNull('access_token')->where('access_token', '!=', '')->first();
+
+                if (! $account || empty($account->access_token)) {
+                    return false;
+                }
+
+                app(ShopeeOrderService::class)->getTrackingInfo($account, $orderSn, $order?->package_number ?: null);
+                return true;
+            }
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return false;
+    }
+
+    /**
+     * Lengkapi nomer JL, SKU singkat, opsi pengiriman, dan posisi tracking terakhir dari data order marketplace.
      */
     private function enrichReturnItems(array $items): void
     {
@@ -435,10 +552,6 @@ class CutOffReturnController extends Controller
         }
 
         try {
-            if (! Schema::hasTable('cut_off_orders')) {
-                return;
-            }
-
             $orderNumbers = collect();
             foreach ($items as $item) {
                 if (! empty($item->no_pesanan_baru)) {
@@ -453,11 +566,65 @@ class CutOffReturnController extends Controller
                 return;
             }
 
-            $matchedOrders = DB::table('cut_off_orders')
-                ->whereIn('order_number', $orderNumbers->unique())
-                ->select(['order_number', 'jl_number', 'sku_utama'])
-                ->get()
-                ->keyBy('order_number');
+            $uniqueOrderNums = $orderNumbers->unique()->values()->all();
+
+            $matchedOrders = Schema::hasTable('cut_off_orders')
+                ? DB::table('cut_off_orders')
+                    ->whereIn('order_number', $uniqueOrderNums)
+                    ->select(['order_number', 'jl_number', 'sku_utama', 'shipping_courier'])
+                    ->get()
+                    ->keyBy('order_number')
+                : collect();
+
+            $ttOrders = Schema::hasTable('tiktok_orders')
+                ? DB::table('tiktok_orders')
+                    ->whereIn('order_sn', $uniqueOrderNums)
+                    ->select(['order_sn', 'shipping_carrier', 'tracking_number', 'logistics_status', 'raw_payload'])
+                    ->get()
+                    ->keyBy('order_sn')
+                : collect();
+
+            $shOrders = Schema::hasTable('shopee_orders')
+                ? DB::table('shopee_orders')
+                    ->whereIn('order_sn', $uniqueOrderNums)
+                    ->select(['order_sn', 'shipping_carrier', 'tracking_number', 'logistics_status', 'raw_payload'])
+                    ->get()
+                    ->keyBy('order_sn')
+                : collect();
+
+            $normalizeOptionLabel = static function (?string $rawOpt, ?string $carrier): ?string {
+                $opt = trim((string) $rawOpt);
+                $car = trim((string) $carrier);
+                $probe = strtolower($opt !== '' ? $opt : $car);
+                if ($probe === '') {
+                    return null;
+                }
+                if (str_contains($probe, 'besok') || str_contains($probe, 'next day') || str_contains($probe, 'next-day') || str_contains($probe, 'next_day')) {
+                    return 'Pengiriman besok sampai';
+                }
+                if (str_contains($probe, 'hari yang sama') || str_contains($probe, 'same day') || str_contains($probe, 'sameday') || str_contains($probe, 'same_day')) {
+                    return 'Tiba di hari yang sama';
+                }
+                if (str_contains($probe, 'instant') || str_contains($probe, 'instan')) {
+                    return 'Instant';
+                }
+                if ($opt !== '') {
+                    if (in_array(strtolower($opt), ['standard', 'standard delivery', 'regular'], true)) {
+                        return 'Reguler';
+                    }
+                    if (in_array(strtolower($opt), ['economy', 'economical', 'hemat'], true)) {
+                        return 'Hemat';
+                    }
+                    return $opt;
+                }
+                if (str_contains($probe, 'hemat') || str_contains($probe, 'economy')) {
+                    return 'Hemat';
+                }
+                if (str_contains($probe, 'standard') || str_contains($probe, 'reguler') || str_contains($probe, 'reg')) {
+                    return 'Reguler';
+                }
+                return null;
+            };
 
             foreach ($items as $item) {
                 $matched = $matchedOrders[$item->no_pesanan_baru]
@@ -472,6 +639,61 @@ class CutOffReturnController extends Controller
                     if (empty($item->nama_barang_mp) || strlen($item->nama_barang_mp) > 30 || stripos($item->nama_barang_mp, 'RECORD') !== false) {
                         $item->nama_barang_mp = $matched->sku_utama;
                     }
+                }
+
+                $mp = strtoupper(trim((string) $item->marketplace));
+                $orderSn = trim((string) $item->no_invoice_mp);
+                $mpOrder = $mp === 'TT'
+                    ? ($ttOrders[$orderSn] ?? null)
+                    : ($mp === 'SH' ? ($shOrders[$orderSn] ?? null) : ($ttOrders[$orderSn] ?? $shOrders[$orderSn] ?? null));
+
+                if ($mpOrder) {
+                    $raw = $mpOrder->raw_payload ?? null;
+                    if (is_string($raw)) {
+                        $raw = json_decode($raw, true);
+                    }
+                    $raw = is_array($raw) ? $raw : [];
+
+                    $carrier = trim((string) ($mpOrder->shipping_carrier ?? $raw['shipping_provider'] ?? $matched?->shipping_courier ?? ''));
+                    $deliveryOption = trim((string) ($raw['delivery_option_name'] ?? ''));
+
+                    $item->shipping_carrier = $carrier !== '' ? $carrier : null;
+                    $item->shipping_option  = $normalizeOptionLabel($deliveryOption, $carrier);
+
+                    $rawEvents = is_array($raw['_tracking_events'] ?? null) ? $raw['_tracking_events'] : [];
+                    $events = [];
+                    foreach ($rawEvents as $ev) {
+                        if (! is_array($ev)) {
+                            continue;
+                        }
+                        $ts = (int) ($ev['update_time'] ?? $ev['time'] ?? 0);
+                        $desc = trim((string) ($ev['description'] ?? $ev['desc'] ?? $ev['status'] ?? ''));
+                        if ($ts <= 0 && $desc === '') {
+                            continue;
+                        }
+                        $events[] = [
+                            'update_time'           => $ts,
+                            'update_time_formatted' => $ev['update_time_formatted'] ?? ($ts > 0
+                                ? \Carbon\Carbon::createFromTimestamp($ts, 'Asia/Jakarta')->format('d M Y, H:i') . ' WIB'
+                                : '-'),
+                            'description'           => $desc !== '' ? $desc : '-',
+                            'logistics_status'      => $ev['logistics_status'] ?? ($ev['stage'] ?? null),
+                        ];
+                    }
+                    usort($events, static fn (array $a, array $b): int => $b['update_time'] <=> $a['update_time']);
+
+                    if (! empty($events)) {
+                        $item->latest_tracking_desc = $events[0]['description'];
+                        $item->latest_tracking_time = $events[0]['update_time_formatted'];
+                        $item->tracking_events      = array_slice($events, 0, 5);
+                    }
+                    if (! empty($raw['_tracking_synced_at']) && is_numeric($raw['_tracking_synced_at'])) {
+                        $item->tracking_synced_at = \Carbon\Carbon::createFromTimestamp((int) $raw['_tracking_synced_at'], 'Asia/Jakarta')
+                            ->format('d M, H:i') . ' WIB';
+                    }
+                } elseif ($matched && ! empty($matched->shipping_courier)) {
+                    $item->shipping_carrier = $matched->shipping_courier;
+                    $item->shipping_option  = $normalizeOptionLabel(null, (string) $matched->shipping_courier);
                 }
             }
         } catch (\Throwable) {
