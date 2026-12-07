@@ -2275,6 +2275,28 @@ class ShopeeSyncService
                     }
                 }
             }
+
+            // Masalah Pengiriman & Logistik (gagal kirim / dikembalikan kepada penjual setelah sempat pickup)
+            $logisticsSince = \Carbon\Carbon::createFromTimestamp($timeFrom - (16 * 86400), 'Asia/Jakarta')->startOfDay();
+            $logisticsCandidates = ShopeeOrder::where('shopee_account_id', $account->id)
+                ->where(function ($q) use ($logisticsSince) {
+                    $q->where('order_created_at', '>=', $logisticsSince)
+                      ->orWhere('last_synced_at', '>=', $logisticsSince);
+                })
+                ->where(function ($q) {
+                    $q->whereIn('order_status', ['CANCELLED', 'IN_CANCEL'])
+                      ->orWhereIn('logistics_status', CutOffReturn::LOGISTICS_ISSUE_LOGISTICS_STATUSES);
+                })
+                ->get();
+
+            foreach ($logisticsCandidates as $candidateOrder) {
+                $syncResult = CutOffReturn::syncLogisticsIssueOrder('SH', $candidateOrder, $lastNoUrut);
+                if ($syncResult === 'created') {
+                    $createdCount++;
+                } elseif ($syncResult === 'updated') {
+                    $updatedCount++;
+                }
+            }
         });
 
         return [

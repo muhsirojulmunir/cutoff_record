@@ -57,6 +57,7 @@ class CutOffReturnController extends Controller
             $awaitingCount       = CutOffReturn::query()->forStage('awaiting_appeal')->count();
             $otwCount            = CutOffReturn::query()->forStage('otw_office')->count();
             $platformReviewCount = CutOffReturn::query()->forStage('platform_review')->count();
+            $logisticsIssueCount = CutOffReturn::query()->forStage('logistics_issue')->count();
             $submittedCount      = CutOffReturn::query()->forStage('appeal_submitted')->count();
             $noAppealCount       = CutOffReturn::query()->forStage('no_appeal_needed')->count();
 
@@ -69,6 +70,7 @@ class CutOffReturnController extends Controller
                 'total_awaiting_appeal'  => $awaitingCount,
                 'total_otw_office'       => $otwCount,
                 'total_platform_review'  => $platformReviewCount,
+                'total_logistics_issue'  => $logisticsIssueCount,
                 'total_appeal_submitted' => $submittedCount,
                 'total_no_appeal_needed' => $noAppealCount,
                 'total_lainnya'          => (int) ($rawSummary->total_lainnya ?? 0),
@@ -83,6 +85,7 @@ class CutOffReturnController extends Controller
                 'total_awaiting_appeal'  => 0,
                 'total_otw_office'       => 0,
                 'total_platform_review'  => 0,
+                'total_logistics_issue'  => 0,
                 'total_appeal_submitted' => 0,
                 'total_no_appeal_needed' => 0,
                 'total_lainnya'          => 0,
@@ -112,6 +115,12 @@ class CutOffReturnController extends Controller
                 ->take(30)
                 ->get();
 
+            $logisticsIssueTasks = CutOffReturn::query()
+                ->forStage('logistics_issue')
+                ->orderByDesc('id')
+                ->take(30)
+                ->get();
+
             $submittedTasks = CutOffReturn::query()
                 ->forStage('appeal_submitted')
                 ->orderByDesc('dispute_action_at')
@@ -122,11 +131,13 @@ class CutOffReturnController extends Controller
             $this->enrichReturnItems($awaitingTasks->all());
             $this->enrichReturnItems($otwTasks->all());
             $this->enrichReturnItems($platformReviewTasks->all());
+            $this->enrichReturnItems($logisticsIssueTasks->all());
             $this->enrichReturnItems($submittedTasks->all());
         } catch (\Throwable $e) {
             $awaitingTasks       = collect();
             $otwTasks            = collect();
             $platformReviewTasks = collect();
+            $logisticsIssueTasks = collect();
             $submittedTasks      = collect();
         }
 
@@ -134,6 +145,7 @@ class CutOffReturnController extends Controller
             'awaiting_appeal'  => $awaitingTasks,
             'otw_office'       => $otwTasks,
             'platform_review'  => $platformReviewTasks,
+            'logistics_issue'  => $logisticsIssueTasks,
             'appeal_submitted' => $submittedTasks,
         ];
 
@@ -362,16 +374,27 @@ class CutOffReturnController extends Controller
         }
 
         if ($validated['action'] === 'no_appeal_needed') {
-            $cutOffReturn->update([
+            $isLogisticsIssue = in_array(strtoupper((string) $cutOffReturn->return_status), CutOffReturn::LOGISTICS_ISSUE_STATUSES, true)
+                || in_array(strtoupper((string) $cutOffReturn->return_logistics_status), CutOffReturn::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true);
+
+            $updateData = [
                 'dispute_action'      => 'no_appeal_needed',
                 'dispute_action_at'   => now(),
                 'dispute_action_by'   => $actorName,
-                'dispute_action_note' => $note !== '' ? $note : 'Diterima / Tidak perlu ajukan banding',
+                'dispute_action_note' => $note !== '' ? $note : ($isLogisticsIssue ? 'Barang retur logistik sudah diterima di gudang' : 'Diterima / Tidak perlu ajukan banding'),
                 'needs_action'        => false,
-                'tgl_banding'         => 'Tidak Perlu Banding',
-            ]);
+                'tgl_banding'         => $isLogisticsIssue ? 'Barang Tiba (Logistik)' : 'Tidak Perlu Banding',
+            ];
 
-            return back()->with('success', "Retur #{$label} diterima tanpa perlu banding.");
+            if ($isLogisticsIssue && empty($cutOffReturn->tgl_terima_brg)) {
+                $updateData['tgl_terima_brg'] = now('Asia/Jakarta')->toDateString();
+            }
+
+            $cutOffReturn->update($updateData);
+
+            return back()->with('success', $isLogisticsIssue
+                ? "Paket masalah logistik #{$label} ditandai sudah diterima di gudang."
+                : "Retur #{$label} diterima tanpa perlu banding.");
         }
 
         $cutOffReturn->update([

@@ -51,6 +51,21 @@ class CutOffReturn extends Model
         'ARRIVED',
     ];
 
+    public const LOGISTICS_ISSUE_STATUSES = [
+        'LOGISTICS_RETURN',
+        'FAILED_DELIVERY',
+    ];
+
+    public const LOGISTICS_ISSUE_LOGISTICS_STATUSES = [
+        'LOGISTICS_DELIVERY_FAILED',
+        'LOGISTICS_PICKUP_FAILED',
+        'LOGISTICS_LOST',
+        'LOGISTICS_PICKUP_RETRY',
+        'LOGISTICS_INVALID',
+        'DELIVERY_FAILED',
+        'LOST',
+    ];
+
     public const IN_TRANSIT_LOGISTICS_STATUSES = [
         'LOGISTICS_REQUEST_CREATED',
         'LOGISTICS_PICKUP_DONE',
@@ -228,6 +243,13 @@ class CutOffReturn extends Model
             return 'appeal_submitted';
         }
 
+        $isLogisticsIssue = in_array($statusUpper, self::LOGISTICS_ISSUE_STATUSES, true)
+            || in_array($logisticsUpper, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true);
+
+        if ($isLogisticsIssue) {
+            return $hasArrivedWarehouse ? 'resolved' : 'logistics_issue';
+        }
+
         $arrivedByLogistics   = in_array($logisticsUpper, self::ARRIVED_LOGISTICS_STATUSES, true);
         $awaitingValidation   = in_array($statusUpper, self::AWAITING_VALIDATION_STATUSES, true);
         $inTransitByLogistics = in_array($logisticsUpper, self::IN_TRANSIT_LOGISTICS_STATUSES, true);
@@ -268,10 +290,16 @@ class CutOffReturn extends Model
         }
 
         if ($mp === 'SH' || str_contains($mp, 'SHOPEE')) {
+            if (str_starts_with(strtoupper($noRetur), 'LGS-') && $noInv !== '') {
+                return 'https://seller.shopee.co.id/portal/sale/order?search=' . urlencode($noInv);
+            }
             return 'https://seller.shopee.co.id/portal/sale/return?keyword=' . urlencode($keyword);
         }
 
         if ($mp === 'TT' || str_contains($mp, 'TIKTOK')) {
+            if (str_starts_with(strtoupper($noRetur), 'LGS-') && $noInv !== '') {
+                return 'https://seller-id.tiktok.com/order/detail?order_no=' . urlencode($noInv);
+            }
             return 'https://seller-id.tiktok.com/order/reverse-order?search=' . urlencode($keyword);
         }
 
@@ -349,6 +377,19 @@ class CutOffReturn extends Model
         $transitStatuses = self::IN_TRANSIT_RETURN_STATUSES;
         $validationStatuses = self::AWAITING_VALIDATION_STATUSES;
         $platformReviewStatuses = self::PLATFORM_REVIEW_STATUSES;
+        $logisticsIssueStatuses = self::LOGISTICS_ISSUE_STATUSES;
+        $logisticsIssueLog = self::LOGISTICS_ISSUE_LOGISTICS_STATUSES;
+
+        $applyNotLogisticsIssue = function ($sub) use ($logisticsIssueStatuses, $logisticsIssueLog) {
+            $sub->where(function ($w) use ($logisticsIssueStatuses) {
+                $w->whereNull('return_status')
+                  ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('UPPER(return_status)'), $logisticsIssueStatuses);
+            })
+            ->where(function ($w) use ($logisticsIssueLog) {
+                $w->whereNull('return_logistics_status')
+                  ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('UPPER(return_logistics_status)'), $logisticsIssueLog);
+            });
+        };
 
         $applyNotManualOverride = function ($sub) {
             $sub->where(function ($w) {
@@ -388,9 +429,24 @@ class CutOffReturn extends Model
             });
         }
 
+        if ($stage === 'logistics_issue') {
+            return $query
+                ->tap($applyNotManualOverride)
+                ->whereNull('tgl_terima_brg')
+                ->where(function ($q) use ($closedStatuses, $disputedStatuses) {
+                    $q->whereNull('return_status')
+                      ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('UPPER(return_status)'), array_merge($closedStatuses, $disputedStatuses));
+                })
+                ->where(function ($q) use ($logisticsIssueStatuses, $logisticsIssueLog) {
+                    $q->whereIn(\Illuminate\Support\Facades\DB::raw("UPPER(COALESCE(return_status, ''))"), $logisticsIssueStatuses)
+                      ->orWhereIn(\Illuminate\Support\Facades\DB::raw("UPPER(COALESCE(return_logistics_status, ''))"), $logisticsIssueLog);
+                });
+        }
+
         if ($stage === 'otw_office') {
             return $query
                 ->tap($applyNotManualOverride)
+                ->tap($applyNotLogisticsIssue)
                 ->where(function ($q) use ($closedStatuses, $disputedStatuses) {
                     $q->whereNull('return_status')
                       ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('UPPER(return_status)'), array_merge($closedStatuses, $disputedStatuses));
@@ -413,6 +469,7 @@ class CutOffReturn extends Model
         if ($stage === 'platform_review') {
             return $query
                 ->tap($applyNotManualOverride)
+                ->tap($applyNotLogisticsIssue)
                 ->where(function ($q) use ($closedStatuses, $disputedStatuses) {
                     $q->whereNull('return_status')
                       ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('UPPER(return_status)'), array_merge($closedStatuses, $disputedStatuses));
@@ -432,6 +489,7 @@ class CutOffReturn extends Model
         if ($stage === 'awaiting_appeal') {
             return $query
                 ->tap($applyNotManualOverride)
+                ->tap($applyNotLogisticsIssue)
                 ->where(function ($q) use ($closedStatuses, $disputedStatuses) {
                     $q->whereNull('return_status')
                       ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('UPPER(return_status)'), array_merge($closedStatuses, $disputedStatuses));
@@ -539,6 +597,9 @@ class CutOffReturn extends Model
         $disputeActionNote = $existing?->dispute_action_note;
         $tglBanding        = $existing?->tgl_banding;
 
+        $isLogisticsIssue = in_array($statusUpper, self::LOGISTICS_ISSUE_STATUSES, true)
+            || in_array($logisticsUpper, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true);
+
         if ($isClosed) {
             $needsAction = false;
         } elseif ($existingAction === 'no_appeal_needed' || str_contains($existingTglBanding, 'tidak perlu')) {
@@ -554,6 +615,8 @@ class CutOffReturn extends Model
             if (empty($tglBanding)) {
                 $tglBanding = 'Sudah Banding (' . now($tz)->format('d M Y') . ')';
             }
+        } elseif ($isLogisticsIssue) {
+            $needsAction = false;
         } elseif ($inTransit) {
             $needsAction = false;
         } elseif (! $hasArrivedGudang && ! $arrivedLogistics && ! $awaitingVal && in_array($statusUpper, self::PLATFORM_REVIEW_STATUSES, true)) {
@@ -580,6 +643,231 @@ class CutOffReturn extends Model
             'dispute_action_note'     => $disputeActionNote,
             'tgl_banding'             => $tglBanding,
         ];
+    }
+
+    /**
+     * Deteksi apakah pesanan marketplace (TiktokOrder / ShopeeOrder) mengalami masalah
+     * pengiriman/logistik (gagal kirim, dikembalikan kepada penjual, atau paket hilang)
+     * yang sudah sempat keluar dari gudang.
+     */
+    public static function detectLogisticsIssueFromOrder(object $order): ?array
+    {
+        $orderStatus     = strtoupper(trim((string) ($order->order_status ?? '')));
+        $logisticsStatus = strtoupper(trim((string) ($order->logistics_status ?? '')));
+
+        $raw = $order->raw_payload ?? [];
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        } elseif (! is_array($raw)) {
+            $raw = [];
+        }
+
+        $pkgList = $order->package_list_json ?? ($raw['package_list'] ?? []);
+        if (is_string($pkgList)) {
+            $decodedPkg = json_decode($pkgList, true);
+            $pkgList = is_array($decodedPkg) ? $decodedPkg : [];
+        } elseif (! is_array($pkgList)) {
+            $pkgList = [];
+        }
+
+        $detectedLogisticsStatus = null;
+        if (in_array($logisticsStatus, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true)) {
+            $detectedLogisticsStatus = $logisticsStatus;
+        }
+        if (! $detectedLogisticsStatus) {
+            foreach ($pkgList as $pkg) {
+                $pkgLog = strtoupper(trim((string) ($pkg['logistics_status'] ?? $pkg['status'] ?? '')));
+                if (in_array($pkgLog, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true)) {
+                    $detectedLogisticsStatus = $pkgLog;
+                    break;
+                }
+            }
+        }
+
+        $isCancelledOrInCancel = in_array($orderStatus, ['CANCELLED', 'IN_CANCEL'], true);
+        $hasCourierPickup = ! empty($raw['collection_time'])
+            || ! empty($raw['delivery_time'])
+            || ! empty($raw['pickup_done_time']);
+
+        $reasonParts = array_filter([
+            $order->cancel_reason ?? null,
+            $order->buyer_cancel_reason ?? null,
+            $raw['cancel_reason'] ?? null,
+            $raw['buyer_cancel_reason'] ?? null,
+            $raw['order_substatus'] ?? null,
+            $raw['reverse_logistics_status'] ?? null,
+        ]);
+        $reasonText = trim(implode(' | ', array_unique(array_map('strval', $reasonParts))));
+        $reasonLower = strtolower($reasonText);
+
+        $isUnpaidCancel = ! $hasCourierPickup && (
+            str_contains($reasonLower, 'unpaid')
+            || str_contains($reasonLower, 'belum bayar')
+            || str_contains($reasonLower, 'payment method')
+            || str_contains($reasonLower, 'metode pembayaran')
+            || str_contains($reasonLower, 'payment failed')
+            || str_contains($reasonLower, 'pembayaran')
+        );
+
+        $hasFailureKeyword = false;
+        if ($isCancelledOrInCancel && ! empty($order->tracking_number) && $reasonLower !== '') {
+            foreach ([
+                'delivery failed',
+                'failed delivery',
+                'gagal kirim',
+                'pengantaran gagal',
+                'tidak terkirim',
+                'undeliverable',
+                'package lost',
+                'paket hilang',
+                'returned to seller',
+                'return to seller',
+                'dikembalikan kepada penjual',
+                'dikembalikan ke penjual',
+                'buyer refused',
+                'ditolak pembeli',
+                'logistics',
+                'logistik',
+                'kurir',
+                'lost',
+            ] as $kw) {
+                if (str_contains($reasonLower, $kw)) {
+                    $hasFailureKeyword = true;
+                    break;
+                }
+            }
+        }
+
+        $hardFailureStatuses = ['LOGISTICS_DELIVERY_FAILED', 'DELIVERY_FAILED', 'LOGISTICS_LOST', 'LOST', 'LOGISTICS_PICKUP_FAILED'];
+        $qualifies = false;
+
+        if ($detectedLogisticsStatus && in_array($detectedLogisticsStatus, $hardFailureStatuses, true)) {
+            $qualifies = true;
+        } elseif ($detectedLogisticsStatus && $isCancelledOrInCancel) {
+            $qualifies = true;
+        } elseif ($isCancelledOrInCancel && $hasCourierPickup && ! empty($order->tracking_number)) {
+            $qualifies = true;
+        } elseif ($hasFailureKeyword && ! $isUnpaidCancel) {
+            $qualifies = true;
+        }
+
+        if (! $qualifies) {
+            return null;
+        }
+
+        $shippedEpoch = $raw['collection_time']
+            ?? $raw['pickup_done_time']
+            ?? $raw['rts_time']
+            ?? ($order->shipping_arranged_at?->timestamp ?? null)
+            ?? ($order->order_created_at?->timestamp ?? time());
+
+        return [
+            'logistics_status' => $detectedLogisticsStatus ?: 'LOGISTICS_DELIVERY_FAILED',
+            'shipped_epoch'    => is_numeric($shippedEpoch) ? (int) $shippedEpoch : time(),
+            'reason'           => $reasonText !== '' ? $reasonText : 'Pengantaran gagal / Dikembalikan kepada penjual',
+        ];
+    }
+
+    /**
+     * Sinkronkan 1 pesanan gagal kirim / masalah logistik ke cut_off_returns
+     * agar terpantau di tab Masalah Logistik tanpa menimpa retur reguler.
+     */
+    public static function syncLogisticsIssueOrder(string $channel, object $order, int &$lastNoUrut): string
+    {
+        $detected = self::detectLogisticsIssueFromOrder($order);
+        if (! $detected) {
+            return 'skipped';
+        }
+
+        $orderSn = trim((string) ($order->order_sn ?? ''));
+        if ($orderSn === '') {
+            return 'skipped';
+        }
+
+        $hasRegularReturn = self::where('marketplace', $channel)
+            ->where('no_invoice_mp', $orderSn)
+            ->where(function ($q) {
+                $q->whereNull('no_retur')
+                  ->orWhere('no_retur', 'not like', 'LGS-%');
+            })
+            ->exists();
+
+        if ($hasRegularReturn) {
+            return 'skipped';
+        }
+
+        $items = $order->items_json ?? [];
+        if (is_string($items)) {
+            $decodedItems = json_decode($items, true);
+            $items = is_array($decodedItems) ? $decodedItems : [];
+        } elseif (! is_array($items)) {
+            $items = [];
+        }
+
+        $totalQty = 0;
+        $productNames = [];
+        foreach ($items as $item) {
+            $qty = (int) ($item['quantity'] ?? $item['model_quantity_purchased'] ?? $item['qty'] ?? 1);
+            $totalQty += max(1, $qty);
+            $name = $item['seller_sku'] ?? $item['item_sku'] ?? $item['model_sku'] ?? $item['product_name'] ?? $item['item_name'] ?? null;
+            if (! empty($name)) {
+                $productNames[] = trim((string) $name);
+            }
+        }
+        $productLabel = ! empty($productNames)
+            ? implode(', ', array_slice(array_unique($productNames), 0, 3))
+            : "Produk {$channel} ({$orderSn})";
+        $totalQty = $totalQty > 0 ? $totalQty : 1;
+
+        $orderDate = $order->order_created_at
+            ? \Carbon\Carbon::parse($order->order_created_at)->timezone('Asia/Jakarta')->format('Y-m-d')
+            : now('Asia/Jakarta')->format('Y-m-d');
+
+        $carrier = trim((string) ($order->shipping_carrier ?? ''));
+        $resi    = trim((string) ($order->tracking_number ?? ''));
+        $notePrefix = $carrier !== '' ? "[Masalah Logistik - {$carrier}]" : '[Masalah Logistik]';
+        $keterangan = "{$notePrefix} {$detected['reason']}";
+
+        $existing = self::where('marketplace', $channel)
+            ->where('no_invoice_mp', $orderSn)
+            ->first();
+
+        $stagePayload = self::resolveSyncStagePayload([
+            'return_status'           => 'LOGISTICS_RETURN',
+            'return_logistics_status' => $detected['logistics_status'],
+            'shipped_epoch'           => $detected['shipped_epoch'],
+            'courier'                 => $carrier,
+            'existing'                => $existing,
+        ]);
+
+        if ($existing) {
+            $existing->update(array_merge([
+                'return_status' => 'LOGISTICS_RETURN',
+                'keterangan'    => $keterangan,
+                'barcode'       => $resi !== '' ? $resi : ($existing->barcode ?: $carrier),
+                'refund_amount' => $existing->refund_amount ?? ($order->total_amount ?? null),
+            ], $stagePayload));
+            return 'updated';
+        }
+
+        $lastNoUrut++;
+        self::create(array_merge([
+            'no_urut'        => $lastNoUrut,
+            'marketplace'    => $channel,
+            'tgl_input_mp'   => $orderDate,
+            'nama_barang_mp' => $productLabel,
+            'jml_produk_mp'  => $totalQty,
+            'no_invoice_mp'  => $orderSn,
+            'no_retur'       => "LGS-{$channel}-{$orderSn}",
+            'tgl_rj'         => $orderDate,
+            'keterangan'     => $keterangan,
+            'barcode'        => $resi !== '' ? $resi : $carrier,
+            'return_status'  => 'LOGISTICS_RETURN',
+            'refund_amount'  => $order->total_amount ?? null,
+        ], $stagePayload));
+
+        return 'created';
     }
 }
 

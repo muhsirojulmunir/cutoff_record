@@ -39,7 +39,7 @@ interface ReturnRow {
   dispute_action_at?: string | null;
   dispute_action_by?: string | null;
   dispute_action_note?: string | null;
-  workflow_stage?: 'otw_office' | 'awaiting_appeal' | 'platform_review' | 'appeal_submitted' | 'no_appeal_needed' | 'resolved';
+  workflow_stage?: 'otw_office' | 'logistics_issue' | 'awaiting_appeal' | 'platform_review' | 'appeal_submitted' | 'no_appeal_needed' | 'resolved';
   refund_amount?: number | null;
   seller_solution?: string | null;
   seller_center_url?: string | null;
@@ -79,6 +79,7 @@ interface Props {
     total_needs_action?: number;
     total_awaiting_appeal?: number;
     total_otw_office?: number;
+    total_logistics_issue?: number;
     total_platform_review?: number;
     total_appeal_submitted?: number;
     total_no_appeal_needed?: number;
@@ -88,6 +89,7 @@ interface Props {
   stageTasks?: {
     awaiting_appeal: ReturnRow[];
     otw_office: ReturnRow[];
+    logistics_issue?: ReturnRow[];
     platform_review?: ReturnRow[];
     appeal_submitted: ReturnRow[];
   };
@@ -208,12 +210,21 @@ function getLogisticsStatusLabel(raw?: string | null): string {
     case 'DELIVERY_DONE':
     case 'ARRIVED':
       return 'Paket Tiba di Kantor';
+    case 'LOGISTICS_DELIVERY_FAILED':
+    case 'DELIVERY_FAILED':
+      return 'Pengantaran Gagal / Dikembalikan ke Penjual';
+    case 'LOGISTICS_PICKUP_FAILED':
+    case 'LOGISTICS_PICKUP_RETRY':
+      return 'Kendala Penjemputan Kurir';
+    case 'LOGISTICS_LOST':
+    case 'LOST':
+      return 'Paket Hilang di Pengiriman';
     default:
       return code ? code.replace(/_/g, ' ') : 'Dalam Pengiriman Retur';
   }
 }
 
-function getEffectiveStage(row: ReturnRow): 'otw_office' | 'awaiting_appeal' | 'platform_review' | 'appeal_submitted' | 'no_appeal_needed' | 'resolved' {
+function getEffectiveStage(row: ReturnRow): 'otw_office' | 'logistics_issue' | 'awaiting_appeal' | 'platform_review' | 'appeal_submitted' | 'no_appeal_needed' | 'resolved' {
   if (row.workflow_stage) return row.workflow_stage;
 
   const disputeAction = (row.dispute_action || '').toLowerCase();
@@ -222,6 +233,14 @@ function getEffectiveStage(row: ReturnRow): 'otw_office' | 'awaiting_appeal' | '
   const log = (row.return_logistics_status || '').toUpperCase();
 
   if (disputeAction === 'no_appeal_needed' || tglBanding.includes('tidak perlu')) return 'no_appeal_needed';
+  if ([
+    'LOGISTICS_RETURN', 'FAILED_DELIVERY',
+  ].includes(st) || [
+    'LOGISTICS_DELIVERY_FAILED', 'LOGISTICS_PICKUP_FAILED', 'LOGISTICS_LOST',
+    'LOGISTICS_PICKUP_RETRY', 'LOGISTICS_INVALID', 'DELIVERY_FAILED', 'LOST',
+  ].includes(log)) {
+    return row.tgl_terima_brg ? 'resolved' : 'logistics_issue';
+  }
   if ([
     'ACCEPTED', 'CANCELLED', 'CLOSED', 'REFUND_PAID', 'COMPLETED', 'REJECTED',
     'RETURN_OR_REFUND_REQUEST_COMPLETE', 'RETURN_OR_REFUND_REQUEST_SUCCESS',
@@ -438,13 +457,15 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
 
   const awaitingTasks = stageTasks?.awaiting_appeal ?? disputeTasks ?? [];
   const otwTasks = stageTasks?.otw_office ?? [];
+  const logisticsIssueTasks = stageTasks?.logistics_issue ?? [];
   const platformReviewTasks = stageTasks?.platform_review ?? [];
   const submittedTasks = stageTasks?.appeal_submitted ?? [];
 
-  const [activeWidgetTab, setActiveWidgetTab] = useState<'awaiting_appeal' | 'otw_office' | 'platform_review' | 'appeal_submitted'>(() => {
+  const [activeWidgetTab, setActiveWidgetTab] = useState<'awaiting_appeal' | 'otw_office' | 'logistics_issue' | 'platform_review' | 'appeal_submitted'>(() => {
     if ((stageTasks?.awaiting_appeal ?? disputeTasks ?? []).length > 0) return 'awaiting_appeal';
     if ((stageTasks?.otw_office ?? []).length > 0) return 'otw_office';
     if ((stageTasks?.platform_review ?? []).length > 0) return 'platform_review';
+    if ((stageTasks?.logistics_issue ?? []).length > 0) return 'logistics_issue';
     return 'appeal_submitted';
   });
 
@@ -454,7 +475,16 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
 
   const openQuickActionModal = (row: ReturnRow, action: 'appeal_submitted' | 'no_appeal_needed') => {
     setActionModal({ row, action });
-    setActionNote(action === 'no_appeal_needed' ? 'Barang sesuai / Retur diterima tanpa banding' : '');
+    if (action === 'no_appeal_needed') {
+      const isLogistics = getEffectiveStage(row) === 'logistics_issue';
+      setActionNote(
+        isLogistics
+          ? 'Barang retur logistik / gagal kirim sudah diterima di gudang'
+          : 'Barang sesuai / Retur diterima tanpa banding'
+      );
+    } else {
+      setActionNote('');
+    }
   };
 
   const handleQuickActionSubmit = (e: React.FormEvent) => {
@@ -1091,7 +1121,7 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
         </div>
 
         {/* Widget Monitoring Retur & Adu Banding (Gradasi Biru Navy ERP) */}
-        {(awaitingTasks.length > 0 || otwTasks.length > 0 || platformReviewTasks.length > 0 || submittedTasks.length > 0) && (
+        {(awaitingTasks.length > 0 || otwTasks.length > 0 || logisticsIssueTasks.length > 0 || platformReviewTasks.length > 0 || submittedTasks.length > 0) && (
           <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
             {/* Header Gradasi Biru */}
             <div className="bg-gradient-to-r from-[#0B132B] via-[#132956] to-[#1E3A8A] px-4 sm:px-6 py-4 text-white">
@@ -1179,6 +1209,24 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                       {summary.total_appeal_submitted ?? submittedTasks.length}
                     </span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveWidgetTab('logistics_issue')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                      activeWidgetTab === 'logistics_issue'
+                        ? 'bg-amber-400 text-[#0B132B] shadow-xs'
+                        : 'bg-amber-500/20 text-amber-100 border border-amber-300/30 hover:bg-amber-500/30'
+                    }`}
+                    title="Pesanan batal karena pengantaran gagal / kendala kurir (bukan retur pembeli)"
+                  >
+                    <span>Masalah Logistik</span>
+                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                      activeWidgetTab === 'logistics_issue' ? 'bg-[#0B132B] text-amber-300' : 'bg-amber-400/25 text-white'
+                    }`}>
+                      {summary.total_logistics_issue ?? logisticsIssueTasks.length}
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1191,6 +1239,8 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                     ? awaitingTasks
                     : activeWidgetTab === 'otw_office'
                     ? otwTasks
+                    : activeWidgetTab === 'logistics_issue'
+                    ? logisticsIssueTasks
                     : activeWidgetTab === 'platform_review'
                     ? platformReviewTasks
                     : submittedTasks;
@@ -1200,6 +1250,7 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                     <div className="py-6 text-center text-xs text-slate-500">
                       {activeWidgetTab === 'awaiting_appeal' && 'Tidak ada paket retur yang menunggu pengajuan banding saat ini.'}
                       {activeWidgetTab === 'otw_office' && 'Tidak ada paket retur yang sedang dalam perjalanan ke kantor.'}
+                      {activeWidgetTab === 'logistics_issue' && 'Tidak ada pesanan dengan masalah pengiriman / gagal kirim yang menunggu barang kembali.'}
                       {activeWidgetTab === 'platform_review' && 'Tidak ada pengajuan retur yang sedang ditinjau tim marketplace.'}
                       {activeWidgetTab === 'appeal_submitted' && 'Belum ada kasus retur aktif berstatus Sudah Diajukan Banding.'}
                     </div>
@@ -1214,8 +1265,8 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                           <div className="flex items-center justify-between gap-2 mb-2">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <ChannelBadge mp={task.marketplace} />
-                              <span className="text-xs font-mono font-bold text-slate-800 select-all truncate max-w-[130px]" title={task.no_retur || task.no_invoice_mp || ''}>
-                                {task.no_retur || task.no_invoice_mp}
+                              <span className="text-xs font-mono font-bold text-slate-800 select-all truncate max-w-[140px]" title={task.no_retur || task.no_invoice_mp || ''}>
+                                {activeWidgetTab === 'logistics_issue' ? (task.no_invoice_mp || task.no_retur) : (task.no_retur || task.no_invoice_mp)}
                               </span>
                             </div>
 
@@ -1229,6 +1280,11 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                                 etaSource={task.arrival_eta_source}
                                 compact
                               />
+                            )}
+                            {activeWidgetTab === 'logistics_issue' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                                Masalah Logistik
+                              </span>
                             )}
                             {activeWidgetTab === 'platform_review' && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
@@ -1256,7 +1312,7 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                             ) : null}
                           </div>
 
-                          {activeWidgetTab === 'otw_office' && (
+                          {(activeWidgetTab === 'otw_office' || activeWidgetTab === 'logistics_issue') && (
                             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold border border-slate-200">
                                 {getLogisticsStatusLabel(task.return_logistics_status || task.return_status)}
@@ -1345,6 +1401,23 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                           {activeWidgetTab === 'platform_review' && (
                             <span className="text-[10px] font-medium text-slate-500">
                               Menunggu keputusan marketplace (belum perlu banding)
+                            </span>
+                          )}
+
+                          {canManage && activeWidgetTab === 'logistics_issue' && (
+                            <button
+                              type="button"
+                              onClick={() => openQuickActionModal(task, 'no_appeal_needed')}
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
+                              title="Tandai paket gagal kirim / dikembalikan kurir sudah tiba di gudang"
+                            >
+                              Barang Sudah Tiba
+                            </button>
+                          )}
+
+                          {!canManage && activeWidgetTab === 'logistics_issue' && (
+                            <span className="text-[10px] font-medium text-amber-700">
+                              Menunggu barang tiba di gudang
                             </span>
                           )}
 
@@ -1446,6 +1519,7 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                 <option value="all">Semua Tahap</option>
                 <option value="awaiting_appeal">Segera Banding ({summary.total_awaiting_appeal ?? 0})</option>
                 <option value="otw_office">Dalam Perjalanan ({summary.total_otw_office ?? 0})</option>
+                <option value="logistics_issue">Masalah Logistik ({summary.total_logistics_issue ?? 0})</option>
                 <option value="platform_review">Peninjauan MP ({summary.total_platform_review ?? 0})</option>
                 <option value="appeal_submitted">Sudah Banding ({summary.total_appeal_submitted ?? 0})</option>
                 <option value="no_appeal_needed">Tidak Perlu Banding ({summary.total_no_appeal_needed ?? 0})</option>
@@ -1673,6 +1747,30 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                                 >
                                   Peninjauan Tim {row.marketplace === 'TT' ? 'TikTok' : 'Shopee'}
                                 </span>
+                              </div>
+                            );
+                          }
+
+                          if (stage === 'logistics_issue') {
+                            return (
+                              <div className="mt-1.5 space-y-1.5">
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200 whitespace-nowrap"
+                                  title="Pesanan batal di pengiriman / dikembalikan kurir ke gudang"
+                                >
+                                  Masalah Pengiriman / Logistik
+                                </span>
+                                {canManage && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => openQuickActionModal(row, 'no_appeal_needed')}
+                                      className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                                    >
+                                      Tandai Barang Tiba
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             );
                           }
@@ -2907,6 +3005,8 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                 <h3 className="text-sm font-bold">
                   {actionModal.action === 'appeal_submitted'
                     ? 'Tandai Sudah Diajukan Banding'
+                    : getEffectiveStage(actionModal.row) === 'logistics_issue'
+                    ? 'Konfirmasi Barang Logistik Tiba'
                     : 'Terima Retur (Tidak Perlu Banding)'}
                 </h3>
                 <p className="text-[11px] text-blue-100 mt-0.5 font-mono">
@@ -2936,7 +3036,10 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                 <div className="space-y-1.5">
                   <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">Pilih Alasan Cepat</span>
                   <div className="flex flex-wrap gap-1.5">
-                    {['Barang sesuai / Layak', 'Kesalahan kirim toko', 'Retur normal / Diterima'].map((preset) => (
+                    {(getEffectiveStage(actionModal.row) === 'logistics_issue'
+                      ? ['Barang tiba utuh di gudang', 'Dikembalikan kurir (gagal kirim)', 'Paket rusak / perlu klaim kurir']
+                      : ['Barang sesuai / Layak', 'Kesalahan kirim toko', 'Retur normal / Diterima']
+                    ).map((preset) => (
                       <button
                         key={preset}
                         type="button"
@@ -2989,6 +3092,8 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                     ? 'Menyimpan...'
                     : actionModal.action === 'appeal_submitted'
                     ? 'Konfirmasi Sudah Banding'
+                    : getEffectiveStage(actionModal.row) === 'logistics_issue'
+                    ? 'Tandai Barang Tiba'
                     : 'Simpan (Tidak Perlu Banding)'}
                 </button>
               </div>
