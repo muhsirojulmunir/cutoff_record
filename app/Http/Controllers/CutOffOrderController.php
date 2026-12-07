@@ -1870,6 +1870,9 @@ XML;
         };
 
         $expandOrderRows = function (CutOffOrder $order, string $tokoLabel) use ($formattedDate, &$no, $resolveSheetPackageCount): array {
+            $isCancelled = CutOffOrder::isCancelledStatus($order->order_status ?? null);
+            $statusText = $isCancelled ? 'Batal' : trim((string) ($order->order_status ?? ''));
+
             $breakdownItems = is_array($order->financial_breakdown)
                 ? ($order->financial_breakdown['items'] ?? null)
                 : null;
@@ -1902,6 +1905,8 @@ XML;
                         'userpembeli'      => (string) ($order->buyer_username ?? ''),
                         'est_bersih'       => (float) ($itemArr['est_net_income'] ?? 0),
                         'pengiriman'       => (string) ($order->shipping_courier ?? ''),
+                        'order_status'     => $statusText,
+                        'is_cancelled'     => $isCancelled,
                         'is_multi_item'    => true,
                         'item_index'       => $idx + 1,
                         'item_total'       => $itemTotal,
@@ -1930,6 +1935,8 @@ XML;
                 'userpembeli'      => (string) ($order->buyer_username ?? ''),
                 'est_bersih'       => (float) ($order->est_net_income ?? 0),
                 'pengiriman'       => (string) ($order->shipping_courier ?? ''),
+                'order_status'     => $statusText,
+                'is_cancelled'     => $isCancelled,
                 'is_multi_item'    => false,
                 'item_index'       => 1,
                 'item_total'       => 1,
