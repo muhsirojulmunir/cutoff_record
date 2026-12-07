@@ -488,6 +488,7 @@ class TiktokSyncService
             $cancelBy     = ! empty($order['cancel_user']) ? ucfirst(strtolower($order['cancel_user'])) : null;
 
             // 1. Simpan atau perbarui ke tabel tiktok_orders (Pesanan Saya TikTok) untuk SEMUA STATUS pesanan
+            /** @var TiktokOrder|null $syncedTiktokOrder */
             $syncedTiktokOrder = null;
             try {
                 if (class_exists(TiktokOrder::class) && Schema::hasTable('tiktok_orders')) {
@@ -607,7 +608,7 @@ class TiktokSyncService
             $hasJlNumber = $existing && ! empty($existing->jl_number);
             $hasRtsOrArrangeOrPrint = ! empty($order['rts_time'])
                 || ! empty($order['collection_time'])
-                || ($syncedTiktokOrder && (
+                || ($syncedTiktokOrder instanceof TiktokOrder && (
                     $syncedTiktokOrder->shipping_arranged_at !== null
                     || $syncedTiktokOrder->label_printed_at !== null
                     || (int) ($syncedTiktokOrder->label_print_count ?? 0) > 0
@@ -1588,7 +1589,7 @@ class TiktokSyncService
                 if (! empty($pageToken)) {
                     $bodyPayload['page_token'] = $pageToken;
                 }
-                $bodyJson = json_encode($bodyPayload);
+                $bodyJson = json_encode($bodyPayload) ?: '{}';
                 $queryParams['sign'] = $this->generateSignature($path, $queryParams, $account->app_secret, $bodyJson);
 
                 $response = Http::timeout(20)
