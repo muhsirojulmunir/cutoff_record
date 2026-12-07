@@ -61,14 +61,26 @@ class CustomerServiceController extends Controller
             $tiktokMessage = $tiktokAccount ? 'Token tersedia tapi belum dipanggil.' : 'Akun TikTok belum terhubung.';
         }
 
+        $shopeeSampleDate = null;
+        if (! empty($shopeeDiag['conversations'][0]['last_message_timestamp'])) {
+            $sec = \App\Services\ShopeeChatService::normalizeTimestampSeconds(
+                $shopeeDiag['conversations'][0]['last_message_timestamp']
+            );
+            if ($sec > 0) {
+                $shopeeSampleDate = \Carbon\Carbon::createFromTimestamp($sec, 'Asia/Jakarta')->format('d M Y H:i') . ' WIB';
+            }
+        }
+
         return response()->json([
             'shopee' => [
-                'account_name' => $shopeeAccount?->account_name ?? 'Belum ada akun Shopee',
-                'shop_id'      => $shopeeAccount?->shop_id ?? '-',
-                'has_token'    => ! empty($shopeeAccount?->access_token),
-                'success'      => $shopeeDiag['success'] ?? false,
-                'message'      => $shopeeMessage,
-                'error'        => $shopeeDiag['error'] ?? null,
+                'account_name'   => $shopeeAccount?->account_name ?? 'Belum ada akun Shopee',
+                'shop_id'        => $shopeeAccount?->shop_id ?? '-',
+                'has_token'      => ! empty($shopeeAccount?->access_token),
+                'success'        => $shopeeDiag['success'] ?? false,
+                'direction'      => $shopeeDiag['direction'] ?? null,
+                'sample_last_at' => $shopeeSampleDate,
+                'message'        => $shopeeMessage,
+                'error'          => $shopeeDiag['error'] ?? null,
             ],
             'tiktok' => [
                 'account_name' => $tiktokAccount?->account_name ?? 'Belum ada akun TikTok',

@@ -527,21 +527,10 @@ class CustomerServiceManager
         }
 
         if (is_numeric($raw)) {
-            $val = (float) $raw;
-            if ($val > 1e15) {
-                $val /= 1_000_000_000;
-            } elseif ($val > 1e12) {
-                $val /= 1_000_000;
-            } elseif ($val > 1e10) {
-                $val /= 1_000;
-            }
-
-            $sec = (int) floor($val);
-            if ($sec >= 946684800 && $sec <= 2147483647) {
-                return Carbon::createFromTimestamp($sec, 'Asia/Jakarta');
-            }
-
-            return now('Asia/Jakarta');
+            $sec = ShopeeChatService::normalizeTimestampSeconds($raw);
+            return $sec > 0
+                ? Carbon::createFromTimestamp($sec, 'Asia/Jakarta')
+                : now('Asia/Jakarta');
         }
 
         try {

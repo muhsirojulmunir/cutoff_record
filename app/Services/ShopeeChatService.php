@@ -25,69 +25,54 @@ class ShopeeChatService
     }
 
     /**
-     * Ambil daftar percakapan chat pembeli dari Shopee Seller Chat Open API.
+     * Ambil daftar percakapan chat pembeli dari Shopee Seller Chat Open API (prioritas chat terbaru).
      *
-     * @return array{success: bool, conversations: array, next_cursor?: string, error?: string, message?: string}
+     * @return array{success: bool, conversations: array, next_cursor?: string|null, direction?: string, error?: string, message?: string}
      */
     public function getConversationList(ShopeeAccount $account, string $type = 'all', int $pageSize = 20, ?string $cursor = null): array
     {
         try {
             $account = $this->syncService->getValidTokenAccount($account);
-            $path = '/api/v2/sellerchat/get_conversation_list';
-            $timestamp = time();
 
-            $partnerId = (int) $account->partner_id;
-            $shopId = (int) $account->shop_id;
-            $accessToken = (string) $account->access_token;
-            $partnerKey = (string) $account->partner_key;
-
-            $sign = $this->generateSign($partnerId, $path, $timestamp, $accessToken, $shopId, $partnerKey);
-
-            $queryParams = [
-                'partner_id'   => $partnerId,
-                'timestamp'    => $timestamp,
-                'sign'         => $sign,
-                'access_token' => $accessToken,
-                'shop_id'      => $shopId,
-                'page_size'    => $pageSize,
-                'direction'    => 'latest',
-                'type'         => in_array($type, ['all', 'unread', 'pinned'], true) ? $type : 'all',
-            ];
             if (! empty($cursor)) {
-                $queryParams['next_cursor_scroll_id'] = $cursor;
+                return $this->fetchConversationPage($account, $type, $pageSize, 'older', $cursor);
             }
 
-            $url = $this->host . $path . '?' . http_build_query($queryParams);
+            // 1. Shopee v2.sellerchat.get_conversation_list:
+            //    direction='older' tanpa cursor (atau dari timestamp sekarang) mengambil chat terbaru ke lama.
+            //    direction='latest' tanpa cursor (dari 0) sering mengembalikan chat paling awal (tahun lama).
+            $best = $this->fetchConversationPage($account, $type, $pageSize, 'older');
+            $bestMaxTs = $this->maxConversationTimestampSec($best['conversations'] ?? []);
+            $recentCutoff = time() - (180 * 86400);
 
-            $response = Http::timeout(15)
-                ->withHeaders(['Content-Type' => 'application/json'])
-                ->get($url);
-
-            $res = $response->json();
-
-            if (! $response->successful() || ! empty($res['error'])) {
-                $errMsg = $res['message'] ?? $res['error'] ?? 'Gagal mengambil percakapan Shopee Chat.';
-                Log::warning('ShopeeChatService getConversationList notice: ' . $errMsg);
-                return [
-                    'success'       => false,
-                    'error'         => $res['error'] ?? 'HTTP_' . $response->status(),
-                    'message'       => $errMsg,
-                    'conversations' => [],
-                ];
+            if (! $best['success'] || empty($best['conversations']) || $bestMaxTs < $recentCutoff) {
+                $nowNano = (string) ((time() + 300) * 1_000_000_000);
+                $olderFromNow = $this->fetchConversationPage($account, $type, $pageSize, 'older', $nowNano);
+                $olderMaxTs = $this->maxConversationTimestampSec($olderFromNow['conversations'] ?? []);
+                if ($olderFromNow['success'] && ! empty($olderFromNow['conversations']) && (! $best['success'] || empty($best['conversations']) || $olderMaxTs > $bestMaxTs)) {
+                    $best = $olderFromNow;
+                    $bestMaxTs = $olderMaxTs;
+                }
             }
 
-            $conversations = $res['response']['conversations']
-                ?? $res['response']['conversation_list']
-                ?? [];
-            $nextCursor = $res['response']['page_result']['next_cursor_scroll_id']
-                ?? $res['response']['next_cursor']
-                ?? null;
+            if (! $best['success'] || empty($best['conversations']) || $bestMaxTs < $recentCutoff) {
+                $thirtyDaysAgoNano = (string) (strtotime('-30 days') * 1_000_000_000);
+                $latestRecent = $this->fetchConversationPage($account, $type, $pageSize, 'latest', $thirtyDaysAgoNano);
+                $latestRecentMaxTs = $this->maxConversationTimestampSec($latestRecent['conversations'] ?? []);
+                if ($latestRecent['success'] && ! empty($latestRecent['conversations']) && (! $best['success'] || empty($best['conversations']) || $latestRecentMaxTs > $bestMaxTs)) {
+                    $best = $latestRecent;
+                    $bestMaxTs = $latestRecentMaxTs;
+                }
+            }
 
-            return [
-                'success'       => true,
-                'conversations' => $conversations,
-                'next_cursor'   => $nextCursor,
-            ];
+            if (! $best['success'] || empty($best['conversations'])) {
+                $fallbackLatest = $this->fetchConversationPage($account, $type, $pageSize, 'latest');
+                if ($fallbackLatest['success'] && (! $best['success'] || ! empty($fallbackLatest['conversations']))) {
+                    $best = $fallbackLatest;
+                }
+            }
+
+            return $best;
         } catch (\Throwable $e) {
             Log::warning('ShopeeChatService getConversationList exception: ' . $e->getMessage());
             return [
@@ -97,6 +82,114 @@ class ShopeeChatService
                 'conversations' => [],
             ];
         }
+    }
+
+    /**
+     * Panggil satu halaman get_conversation_list dengan parameter direction & cursor tertentu.
+     */
+    private function fetchConversationPage(ShopeeAccount $account, string $type, int $pageSize, string $direction, ?string $cursor = null): array
+    {
+        $path = '/api/v2/sellerchat/get_conversation_list';
+        $timestamp = time();
+
+        $partnerId = (int) $account->partner_id;
+        $shopId = (int) $account->shop_id;
+        $accessToken = (string) $account->access_token;
+        $partnerKey = (string) $account->partner_key;
+
+        $sign = $this->generateSign($partnerId, $path, $timestamp, $accessToken, $shopId, $partnerKey);
+
+        $queryParams = [
+            'partner_id'   => $partnerId,
+            'timestamp'    => $timestamp,
+            'sign'         => $sign,
+            'access_token' => $accessToken,
+            'shop_id'      => $shopId,
+            'page_size'    => $pageSize,
+            'direction'    => $direction,
+            'type'         => in_array($type, ['all', 'unread', 'pinned'], true) ? $type : 'all',
+        ];
+        if (! empty($cursor)) {
+            $queryParams['next_timestamp_nano'] = $cursor;
+        }
+
+        $url = $this->host . $path . '?' . http_build_query($queryParams);
+
+        $response = Http::timeout(15)
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->get($url);
+
+        $res = $response->json();
+
+        if (! $response->successful() || ! empty($res['error'])) {
+            $errMsg = $res['message'] ?? $res['error'] ?? 'Gagal mengambil percakapan Shopee Chat.';
+            Log::warning("ShopeeChatService getConversationList ({$direction}) notice: " . $errMsg);
+            return [
+                'success'       => false,
+                'error'         => $res['error'] ?? 'HTTP_' . $response->status(),
+                'message'       => $errMsg,
+                'direction'     => $direction,
+                'conversations' => [],
+            ];
+        }
+
+        $conversations = $res['response']['conversations']
+            ?? $res['response']['conversation_list']
+            ?? [];
+        $nextCursor = $res['response']['page_result']['next_cursor']['next_timestamp_nano']
+            ?? $res['response']['page_info']['next_timestamp_nano']
+            ?? $res['response']['page_result']['next_cursor_scroll_id']
+            ?? $res['response']['next_cursor']
+            ?? null;
+
+        return [
+            'success'       => true,
+            'direction'     => $direction,
+            'conversations' => is_array($conversations) ? $conversations : [],
+            'next_cursor'   => $nextCursor !== null ? (string) $nextCursor : null,
+        ];
+    }
+
+    /**
+     * Normalisasi Unix timestamp (detik / ms / us / ns) menjadi detik integer dalam batas MySQL TIMESTAMP.
+     */
+    public static function normalizeTimestampSeconds(mixed $raw): int
+    {
+        if (! is_numeric($raw)) {
+            return 0;
+        }
+
+        $val = (float) $raw;
+        if ($val >= 1e17) {
+            $val /= 1_000_000_000;
+        } elseif ($val >= 1e14) {
+            $val /= 1_000_000;
+        } elseif ($val >= 1e11) {
+            $val /= 1_000;
+        }
+
+        $sec = (int) floor($val);
+        return ($sec >= 946684800 && $sec <= 2147483647) ? $sec : 0;
+    }
+
+    /**
+     * Ambil epoch detik terbesar dari daftar percakapan untuk memilih hasil paling baru.
+     */
+    private function maxConversationTimestampSec(array $conversations): int
+    {
+        $max = 0;
+        foreach ($conversations as $conv) {
+            if (! is_array($conv)) {
+                continue;
+            }
+            $sec = self::normalizeTimestampSeconds(
+                $conv['last_message_timestamp'] ?? $conv['latest_message_timestamp'] ?? 0
+            );
+            if ($sec > $max) {
+                $max = $sec;
+            }
+        }
+        return $max;
     }
 
     /**
