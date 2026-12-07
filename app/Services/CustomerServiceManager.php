@@ -441,9 +441,12 @@ class CustomerServiceManager
                 }
             }
 
-            // Filter out system messages / empty packets from conversation history
+            // Filter out system messages / empty packets from conversation history (kecuali notice resmi chat transfer/system Shopee)
             $messages = $conv->messages
                 ->filter(function (CsMessage $m) {
+                    if ($m->message_type === 'system') {
+                        return trim((string) $m->text) !== '';
+                    }
                     if (CustomerServiceManager::isIgnoredSystemOrEmptyMessage($m->text, '', $m->message_type)) {
                         return false;
                     }
@@ -453,11 +456,14 @@ class CustomerServiceManager
                 ->map(function (CsMessage $m) {
                     $parsed = CustomerServiceManager::parseChatMessageContent($m->text);
                     return [
-                        'id'        => (string) $m->id,
-                        'sender'    => $m->sender,
-                        'text'      => $parsed['text'],
-                        'timestamp' => $m->sent_at ? $m->sent_at->format('H.i') . ' WIB' : 'Baru saja',
-                        'status'    => $m->status,
+                        'id'           => (string) $m->id,
+                        'sender'       => $m->sender,
+                        'message_type' => $m->message_type ?: 'text',
+                        'is_auto'      => $m->message_type === 'shopee_ai',
+                        'is_system'    => $m->message_type === 'system',
+                        'text'         => $m->message_type === 'system' ? trim((string) $m->text) : $parsed['text'],
+                        'timestamp'    => $m->sent_at ? $m->sent_at->format('H.i') . ' WIB' : 'Baru saja',
+                        'status'       => $m->status,
                     ];
                 })
                 ->values()
@@ -482,11 +488,14 @@ class CustomerServiceManager
 
             if (! $hasLatestMessage && ! empty($lastMessage) && ! CustomerServiceManager::isIgnoredSystemOrEmptyMessage($lastMessage)) {
                 $messages[] = [
-                    'id'        => 'latest_' . $conv->id,
-                    'sender'    => $conv->last_message_sender ?: 'buyer',
-                    'text'      => $lastMessage,
-                    'timestamp' => $conv->last_message_time ? $conv->last_message_time->format('H.i') . ' WIB' : 'Baru saja',
-                    'status'    => 'received',
+                    'id'           => 'latest_' . $conv->id,
+                    'sender'       => $conv->last_message_sender ?: 'buyer',
+                    'message_type' => 'text',
+                    'is_auto'      => false,
+                    'is_system'    => false,
+                    'text'         => $lastMessage,
+                    'timestamp'    => $conv->last_message_time ? $conv->last_message_time->format('H.i') . ' WIB' : 'Baru saja',
+                    'status'       => 'received',
                 ];
             }
 
@@ -494,6 +503,11 @@ class CustomerServiceManager
             $effectiveUnreadCount = $isUnread ? max(1, (int) $conv->unread_count) : 0;
             $effectiveStatus = $isUnread ? 'unread' : 'read';
             $isManualUnread = (bool) ($conv->extra_data['manual_unread'] ?? false);
+
+            $lastMsgObj = ! empty($messages) ? end($messages) : null;
+            $computedGroup = $isUnread
+                ? 'unread'
+                : (($lastMsgObj && ! empty($lastMsgObj['is_auto'])) ? 'auto' : 'manual');
 
             return [
                 'id'                => (string) $conv->id,
@@ -506,9 +520,10 @@ class CustomerServiceManager
                 'unread_count'      => $effectiveUnreadCount,
                 'last_message'      => $lastMessage ?: '',
                 'last_message_time' => $conv->last_message_time ? $conv->last_message_time->diffForHumans() : '-',
+                'is_today'          => $conv->last_message_time ? $conv->last_message_time->timezone('Asia/Jakarta')->isToday() : false,
                 'status'            => $effectiveStatus,
                 'manual_unread'     => $isManualUnread,
-                'group'             => $conv->group,
+                'group'             => $computedGroup,
                 'is_demo'           => str_starts_with($conv->external_conv_id, 'conv-'),
                 'order'             => $conv->resolveOrderContext(),
                 'notes'             => $conv->notes ?: '',
@@ -541,16 +556,16 @@ class CustomerServiceManager
     }
 
     /**
-     * Ekstrak teks pesan Shopee dengan aman untuk payload teks, gambar, produk, pesanan, atau string.
+     * Ekstrak teks pesan Shopee dengan aman untuk payload teks, AI/FAQ bot, gambar, produk, pesanan, atau string.
      */
-    private function extractShopeeMessageText(mixed $content, string $messageType = 'text'): string
+    private function extractShopeeMessageText(mixed $content, string $messageType = 'text', int $depth = 0): string
     {
         if (is_string($content)) {
             $trimmed = trim($content);
             if ($trimmed === '') {
                 return '';
             }
-            if (str_starts_with($trimmed, '{') && str_ends_with($trimmed, '}')) {
+            if ($depth < 3 && str_starts_with($trimmed, '{') && str_ends_with($trimmed, '}')) {
                 $decoded = json_decode($trimmed, true);
                 if (is_array($decoded)) {
                     $content = $decoded;
@@ -563,9 +578,6 @@ class CustomerServiceManager
         }
 
         if (is_array($content)) {
-            if (! empty($content['text'])) {
-                return trim((string) $content['text']);
-            }
             if (! empty($content['order_sn']) || ! empty($content['order_id'])) {
                 $sn = (string) ($content['order_sn'] ?? $content['order_id']);
                 return "📦 Menanyakan Pesanan #{$sn}";
@@ -573,6 +585,32 @@ class CustomerServiceManager
             if (! empty($content['item_id']) || ! empty($content['product_id'])) {
                 return '👟 [Info Produk]';
             }
+
+            foreach (['text', 'bubble_text', 'message', 'msg', 'reply', 'answer', 'faq_question', 'title', 'description'] as $key) {
+                if (! empty($content[$key])) {
+                    if (is_string($content[$key])) {
+                        $val = trim($content[$key]);
+                        if ($val !== '') {
+                            return $val;
+                        }
+                    } elseif (is_array($content[$key]) && $depth < 3) {
+                        $nested = $this->extractShopeeMessageText($content[$key], $messageType, $depth + 1);
+                        if ($nested !== '') {
+                            return $nested;
+                        }
+                    }
+                }
+            }
+
+            foreach (['content', 'translation_content', 'rich_text', 'body'] as $nestedKey) {
+                if (! empty($content[$nestedKey]) && $depth < 3) {
+                    $nested = $this->extractShopeeMessageText($content[$nestedKey], $messageType, $depth + 1);
+                    if ($nested !== '') {
+                        return $nested;
+                    }
+                }
+            }
+
             if (! empty($content['image_url']) || ! empty($content['url']) || $messageType === 'image') {
                 return '📷 [Lampiran Gambar]';
             }
@@ -583,13 +621,49 @@ class CustomerServiceManager
 
         $typeLower = strtolower(trim($messageType));
         return match ($typeLower) {
-            'image' => '📷 [Lampiran Gambar]',
+            'image', 'image_with_text' => '📷 [Lampiran Gambar]',
             'item', 'product' => '👟 [Info Produk]',
             'order' => '📦 [Info Pesanan]',
             'sticker' => '😊 [Stiker]',
             'video' => '🎥 [Lampiran Video]',
             default => '',
         };
+    }
+
+    /**
+     * Deteksi apakah pesan Shopee berasal dari Asisten AI / Auto-Reply Shopee atau notifikasi sistem.
+     */
+    private function classifyShopeeMessageType(array $apiMsg, string $apiType, string $msgText): string
+    {
+        $typeLower = strtolower(trim($apiType));
+        $source = strtolower((string) ($apiMsg['source'] ?? ''));
+        $subAccount = strtolower((string) ($apiMsg['sub_account_name'] ?? ''));
+
+        if (
+            $typeLower === 'notification'
+            || str_contains($typeLower, 'liveagent')
+            || str_contains(strtolower($msgText), 'transferred to the ai assistant')
+            || str_contains(strtolower($msgText), 'dialihkan ke asisten ai')
+        ) {
+            return 'system';
+        }
+
+        if (
+            str_contains($source, 'ai')
+            || str_contains($source, 'bot')
+            || str_contains($source, 'auto')
+            || str_contains($source, 'faq')
+            || str_starts_with($typeLower, 'faq')
+            || str_starts_with($typeLower, 'bot')
+            || str_contains($typeLower, 'auto')
+            || str_contains($subAccount, 'ai')
+            || str_contains($subAccount, 'asisten')
+            || str_contains($subAccount, 'bot')
+        ) {
+            return 'shopee_ai';
+        }
+
+        return substr($apiType !== '' ? $apiType : 'text', 0, 30);
     }
 
     /**
@@ -694,6 +768,7 @@ class CustomerServiceManager
                     if ($msgRes['success'] && ! empty($msgRes['messages'])) {
                         $latestSavedText = '';
                         $latestSavedSender = $lastMsgSender;
+                        $latestSavedType = 'text';
                         $chronologicalMessages = array_reverse($msgRes['messages']);
                         foreach ($chronologicalMessages as $apiMsg) {
                             if (! is_array($apiMsg)) {
@@ -706,7 +781,10 @@ class CustomerServiceManager
                                 continue;
                             }
 
-                            $msgSender = ($apiMsg['from_id'] ?? 0) == $toId ? 'buyer' : 'seller';
+                            $storedType = $this->classifyShopeeMessageType($apiMsg, $apiType, $msgText);
+                            $msgSender = ($storedType === 'shopee_ai')
+                                ? 'seller'
+                                : (($apiMsg['from_id'] ?? 0) == $toId ? 'buyer' : 'seller');
                             $msgTs = $this->normalizeChatTimestamp($apiMsg['created_timestamp'] ?? null);
 
                             CsMessage::updateOrCreate(
@@ -716,15 +794,18 @@ class CustomerServiceManager
                                 ],
                                 [
                                     'sender'       => $msgSender,
-                                    'message_type' => $apiType,
+                                    'message_type' => $storedType,
                                     'text'         => $msgText,
                                     'status'       => 'read',
                                     'sent_at'      => $msgTs,
                                 ]
                             );
 
-                            $latestSavedText = $msgText;
-                            $latestSavedSender = $msgSender;
+                            if ($storedType !== 'system') {
+                                $latestSavedText = $msgText;
+                                $latestSavedSender = $msgSender;
+                                $latestSavedType = $storedType;
+                            }
                         }
 
                         if ($lastMsgContent === '' && $latestSavedText !== '') {
@@ -732,6 +813,9 @@ class CustomerServiceManager
                                 'last_message'        => $latestSavedText,
                                 'last_message_sender' => $latestSavedSender,
                             ]);
+                        }
+                        if ($latestSavedType === 'shopee_ai' && $conv->group !== 'auto' && $finalStatus === 'read') {
+                            $conv->update(['group' => 'auto']);
                         }
                     }
                 } catch (\Throwable $msgEx) {

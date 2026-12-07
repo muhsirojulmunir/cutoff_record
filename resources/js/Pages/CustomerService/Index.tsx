@@ -5,6 +5,9 @@ import AppLayout from '../../Layouts/AppLayout';
 interface ChatMessage {
   id: string;
   sender: 'buyer' | 'seller';
+  message_type?: string;
+  is_auto?: boolean;
+  is_system?: boolean;
   text: string;
   timestamp: string;
   status?: 'pending' | 'sent' | 'received' | 'read' | 'failed';
@@ -1096,7 +1099,7 @@ export default function CustomerServiceIndex({
                   {/* Date Divider */}
                   <div className="flex items-center justify-center my-2">
                     <span className="rounded-full bg-slate-200/80 px-3 py-0.5 text-[10px] font-semibold text-slate-600">
-                      Hari ini, 13 November 2026
+                      {activeConv.last_message_time ? `Aktivitas terakhir · ${activeConv.last_message_time}` : 'Riwayat Chat'}
                     </span>
                   </div>
 
@@ -1172,7 +1175,19 @@ export default function CustomerServiceIndex({
                     </div>
                   ) : (
                     visibleMessages.map((msg) => {
+                      const isSystem = Boolean(msg.is_system || msg.message_type === 'system');
+                      const isAutoAi = Boolean(msg.is_auto || msg.message_type === 'shopee_ai');
                       const isBuyer = msg.sender === 'buyer';
+
+                      if (isSystem) {
+                        return (
+                          <div key={msg.id} className="flex justify-center my-2">
+                            <div className="max-w-md rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-center text-[11px] text-slate-500 shadow-2xs">
+                              {formatMessageText(msg.text)}
+                            </div>
+                          </div>
+                        );
+                      }
 
                       return (
                         <div
@@ -1183,28 +1198,35 @@ export default function CustomerServiceIndex({
                             className={`max-w-md rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-2xs ${
                               isBuyer
                                 ? 'rounded-tl-xs bg-white text-slate-800 border border-slate-200'
-                                : 'rounded-tr-xs bg-slate-900 text-white'
+                                : isAutoAi
+                                  ? 'rounded-tr-xs bg-orange-50/90 text-slate-900 border border-orange-200'
+                                  : 'rounded-tr-xs bg-emerald-50 text-slate-900 border border-emerald-200'
                             }`}
                           >
                             <p className="whitespace-pre-wrap">{formatMessageText(msg.text)}</p>
+                            <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-slate-400">
+                              <span>{msg.timestamp}</span>
+                              {!isBuyer && (
+                                msg.status === 'failed' ? (
+                                  <span title="Pesan gagal terkirim ke server marketplace" className="text-rose-500 font-bold">
+                                    ⚠️ Gagal
+                                  </span>
+                                ) : (
+                                  <span
+                                    title={msg.status === 'read' ? 'Terkirim & Tersinkron' : msg.status === 'sent' ? 'Terkirim ke Marketplace' : 'Pending'}
+                                    className={msg.status === 'read' ? 'text-emerald-600 font-bold' : msg.status === 'sent' ? 'text-emerald-600 font-bold' : 'text-slate-400 font-bold'}
+                                  >
+                                    {msg.status === 'pending' ? '⏱' : msg.status === 'read' ? '✓✓' : '✓'}
+                                  </span>
+                                )
+                              )}
+                            </div>
                           </div>
-                          <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
-                            <span>{msg.timestamp}</span>
-                            {!isBuyer && (
-                              msg.status === 'failed' ? (
-                                <span title="Pesan gagal terkirim ke server marketplace" className="text-rose-500 font-bold">
-                                  ⚠️ Gagal
-                                </span>
-                              ) : (
-                                <span
-                                  title={msg.status === 'read' ? 'Terkirim & Tersinkron' : msg.status === 'sent' ? 'Terkirim ke Marketplace' : 'Pending'}
-                                  className={msg.status === 'read' ? 'text-sky-500 font-bold' : msg.status === 'sent' ? 'text-emerald-600 font-bold' : 'text-slate-400 font-bold'}
-                                >
-                                  {msg.status === 'pending' ? '⏱' : msg.status === 'read' ? '✓✓' : '✓'}
-                                </span>
-                              )
-                            )}
-                          </div>
+                          {isAutoAi && (
+                            <span className="mt-1 text-[10px] font-medium text-slate-500">
+                              Dikirim oleh Asisten AI / Otomatis Shopee
+                            </span>
+                          )}
                         </div>
                       );
                     })
