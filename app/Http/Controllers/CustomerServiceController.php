@@ -62,25 +62,57 @@ class CustomerServiceController extends Controller
         }
 
         $shopeeSampleDate = null;
-        if (! empty($shopeeDiag['conversations'][0]['last_message_timestamp'])) {
+        $sampleMsgDiag = null;
+        $firstConv = $shopeeDiag['conversations'][0] ?? null;
+        if (! empty($firstConv['last_message_timestamp'])) {
             $sec = \App\Services\ShopeeChatService::normalizeTimestampSeconds(
-                $shopeeDiag['conversations'][0]['last_message_timestamp']
+                $firstConv['last_message_timestamp']
             );
             if ($sec > 0) {
                 $shopeeSampleDate = \Carbon\Carbon::createFromTimestamp($sec, 'Asia/Jakarta')->format('d M Y H:i') . ' WIB';
             }
         }
 
+        if ($shopeeAccount && ! empty($firstConv['conversation_id'])) {
+            $msgTest = $this->shopeeChatService->getMessages($shopeeAccount, (string) $firstConv['conversation_id'], 10);
+            $metas = [];
+            foreach (($msgTest['messages'] ?? []) as $m) {
+                if (! is_array($m)) {
+                    continue;
+                }
+                $metas[] = [
+                    'type'        => $m['message_type'] ?? null,
+                    'source'      => $m['source'] ?? null,
+                    'sub_account' => $m['sub_account_name'] ?? null,
+                    'from_buyer'  => ($m['from_id'] ?? 0) == ($firstConv['to_id'] ?? -1),
+                    'content_keys'=> is_array($m['content'] ?? null) ? array_keys($m['content']) : gettype($m['content'] ?? null),
+                ];
+            }
+            $sampleMsgDiag = [
+                'success' => $msgTest['success'] ?? false,
+                'error'   => $msgTest['error'] ?? null,
+                'count'   => count($msgTest['messages'] ?? []),
+                'metas'   => $metas,
+            ];
+        }
+
+        $latestDbShopee = \App\Models\CsConversation::where('channel', 'shopee')
+            ->orderByDesc('last_message_time')
+            ->first();
+
         return response()->json([
             'shopee' => [
-                'account_name'   => $shopeeAccount?->account_name ?? 'Belum ada akun Shopee',
-                'shop_id'        => $shopeeAccount?->shop_id ?? '-',
-                'has_token'      => ! empty($shopeeAccount?->access_token),
-                'success'        => $shopeeDiag['success'] ?? false,
-                'direction'      => $shopeeDiag['direction'] ?? null,
-                'sample_last_at' => $shopeeSampleDate,
-                'message'        => $shopeeMessage,
-                'error'          => $shopeeDiag['error'] ?? null,
+                'account_name'    => $shopeeAccount?->account_name ?? 'Belum ada akun Shopee',
+                'shop_id'         => $shopeeAccount?->shop_id ?? '-',
+                'has_token'       => ! empty($shopeeAccount?->access_token),
+                'success'         => $shopeeDiag['success'] ?? false,
+                'direction'       => $shopeeDiag['direction'] ?? null,
+                'sample_last_at'  => $shopeeSampleDate,
+                'db_shopee_count' => \App\Models\CsConversation::where('channel', 'shopee')->count(),
+                'latest_db_at'    => $latestDbShopee?->last_message_time?->timezone('Asia/Jakarta')->format('d M Y H:i') . ' WIB',
+                'sample_messages' => $sampleMsgDiag,
+                'message'         => $shopeeMessage,
+                'error'           => $shopeeDiag['error'] ?? null,
             ],
             'tiktok' => [
                 'account_name' => $tiktokAccount?->account_name ?? 'Belum ada akun TikTok',

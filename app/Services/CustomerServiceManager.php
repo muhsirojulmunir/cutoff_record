@@ -602,12 +602,25 @@ class CustomerServiceManager
                 }
             }
 
-            foreach (['content', 'translation_content', 'rich_text', 'body'] as $nestedKey) {
-                if (! empty($content[$nestedKey]) && $depth < 3) {
+            foreach (['content', 'translation_content', 'rich_text', 'body', 'msg_content', 'items', 'elements', 'paragraphs', 'text_list', 'answer_list'] as $nestedKey) {
+                if (! empty($content[$nestedKey]) && $depth < 4) {
                     $nested = $this->extractShopeeMessageText($content[$nestedKey], $messageType, $depth + 1);
                     if ($nested !== '') {
                         return $nested;
                     }
+                }
+            }
+
+            if (array_is_list($content) && $depth < 4) {
+                $parts = [];
+                foreach ($content as $item) {
+                    $txt = $this->extractShopeeMessageText($item, $messageType, $depth + 1);
+                    if ($txt !== '') {
+                        $parts[] = $txt;
+                    }
+                }
+                if (! empty($parts)) {
+                    return implode("\n", $parts);
                 }
             }
 
@@ -616,6 +629,24 @@ class CustomerServiceManager
             }
             if (! empty($content['sticker_id']) || $messageType === 'sticker') {
                 return '😊 [Stiker]';
+            }
+
+            // Fallback terakhir untuk pesan bot/AI/notifikasi yang menyimpan teks di key lain
+            if ($depth < 3) {
+                foreach ($content as $k => $v) {
+                    if (in_array((string) $k, ['id', 'url', 'image_url', 'sticker_id', 'package_id'], true)) {
+                        continue;
+                    }
+                    if (is_string($v) && trim($v) !== '' && ! str_starts_with(trim($v), 'http')) {
+                        return trim($v);
+                    }
+                    if (is_array($v)) {
+                        $nested = $this->extractShopeeMessageText($v, $messageType, $depth + 1);
+                        if ($nested !== '') {
+                            return $nested;
+                        }
+                    }
+                }
             }
         }
 
