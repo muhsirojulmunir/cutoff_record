@@ -2035,7 +2035,7 @@ XML;
 
         $schemaCacheKey = 'cut_off_processed_at_schema_v2';
         $cleanupCacheKey = 'cut_off_processed_at_cleanup_v3';
-        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v2';
+        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v3';
         $hasSchemaCache = false;
         $hasCleanupCache = false;
         $hasCorruptedCleanupCache = false;
@@ -2343,23 +2343,32 @@ XML;
     }
 
     /**
-     * Deteksi baris rusak / kolom tergeser (misal No. JL/RJ masuk ke No. Pesanan atau tanggal/angka masuk ke kolom Toko).
+     * Deteksi baris rusak / kolom tergeser / hasil error rumus sheet (misal #N/A, '-', No. JL/RJ di No. Pesanan).
      */
     private static function isCorruptedOrderRow(string $orderNumber, string $channel): bool
     {
         $ord = trim($orderNumber);
         $ch = trim($channel);
 
-        if ($ord === '' || preg_match('/^(JL|RJ|DPP)[\/\-_]|^TEST\-/i', $ord) === 1) {
+        if ($ord === '' || mb_strlen($ord) < 4 || str_starts_with($ord, '#')) {
             return true;
         }
 
-        if (in_array(strtolower($ord), ['nomor bukti', 'no. bukti', 'no bukti', 'nomor faktur', 'no. faktur', 'no faktur'], true)) {
+        if (preg_match('/^(JL|RJ|DPP)[\/\-_]|^TEST\-/i', $ord) === 1) {
+            return true;
+        }
+
+        if (in_array(strtolower($ord), [
+            '-', '--', '---', 'n/a', 'na', 'null', 'none', 'undefined',
+            'transaksi selesai', 'diproses', 'dikirim', 'selesai', 'batal',
+            'nomor bukti', 'no. bukti', 'no bukti', 'nomor faktur', 'no. faktur', 'no faktur',
+        ], true)) {
             return true;
         }
 
         if ($ch !== '' && (
-            in_array(strtolower($ch), ['tanggal', 'tgl', 'date'], true)
+            str_starts_with($ch, '#')
+            || in_array(strtolower($ch), ['tanggal', 'tgl', 'date', 'n/a', 'na', '-', '--', 'null'], true)
             || preg_match('/^\d+$/', $ch) === 1
             || preg_match('/^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}$/', $ch) === 1
         )) {
@@ -2370,7 +2379,8 @@ XML;
     }
 
     /**
-     * Soft-delete baris rusak hasil salah upload Excel / geser kolom (JL/RJ/tanggal di Toko).
+     * Soft-delete baris rusak hasil salah upload/rumus (#N/A, '-', JL/RJ/tanggal di Toko)
+     * serta pesanan TikTok batal yang belum pernah diatur pengiriman atau dicetak resinya.
      */
     public static function softDeleteCorruptedImportRows(): int
     {
@@ -2379,6 +2389,7 @@ XML;
         }
 
         $hasDeletedAt = Schema::hasColumn('cut_off_orders', 'deleted_at');
+        $nowStr = now('Asia/Jakarta')->format('Y-m-d H:i:s');
         $query = DB::table('cut_off_orders');
         if ($hasDeletedAt) {
             $query->whereNull('deleted_at');
@@ -2391,8 +2402,14 @@ XML;
                 ->orWhere('order_number', 'like', 'RJ-%')
                 ->orWhere('order_number', 'like', 'DPP/%')
                 ->orWhere('order_number', 'like', 'TEST-%')
-                ->orWhereIn('order_number', ['Nomor Bukti', 'No. Bukti', 'No Bukti', 'Nomor Faktur', 'No. Faktur', 'No Faktur'])
-                ->orWhereIn('channel', ['0', '1', 'Tanggal', 'Tgl', 'Date'])
+                ->orWhere('order_number', 'like', '#%')
+                ->orWhereRaw('CHAR_LENGTH(TRIM(order_number)) < 4')
+                ->orWhereIn('order_number', [
+                    '-', '--', '---', 'N/A', 'n/a', 'null', 'Transaksi Selesai',
+                    'Nomor Bukti', 'No. Bukti', 'No Bukti', 'Nomor Faktur', 'No. Faktur', 'No Faktur',
+                ])
+                ->orWhere('channel', 'like', '#%')
+                ->orWhereIn('channel', ['0', '1', '-', '--', 'N/A', 'n/a', 'Tanggal', 'Tgl', 'Date'])
                 ->orWhere('channel', 'like', '__-__-__')
                 ->orWhere('channel', 'like', '__-__-____')
                 ->orWhere('channel', 'like', '__/__/__')
@@ -2400,8 +2417,71 @@ XML;
         });
 
         $affected = $hasDeletedAt
-            ? $query->update(['deleted_at' => now('Asia/Jakarta')->format('Y-m-d H:i:s')])
+            ? $query->update(['deleted_at' => $nowStr])
             : $query->delete();
+
+        // Bersihkan juga pesanan TikTok yang dibatalkan sebelum atur pengiriman / cetak resi (efek bug tracking_number lama)
+        try {
+            $cancelledTtQuery = DB::table('cut_off_orders')
+                ->whereIn('channel', ['TT', 'TT_KOL'])
+                ->where(function ($q) {
+                    $q->where('order_status', 'like', '%Batal%')
+                        ->orWhere('order_status', 'like', '%Cancel%');
+                })
+                ->where(function ($q) {
+                    $q->whereNull('jl_number')->orWhere('jl_number', '');
+                });
+
+            if ($hasDeletedAt) {
+                $cancelledTtQuery->whereNull('deleted_at');
+            }
+
+            $cancelledRows = $cancelledTtQuery->get(['id', 'order_number', 'cancel_reason']);
+            if ($cancelledRows->isNotEmpty()) {
+                $tiktokBySn = Schema::hasTable('tiktok_orders')
+                    ? DB::table('tiktok_orders')
+                        ->whereIn('order_sn', $cancelledRows->pluck('order_number')->all())
+                        ->get(['order_sn', 'shipping_arranged_at', 'label_printed_at', 'label_print_count', 'raw_payload'])
+                        ->keyBy('order_sn')
+                    : collect();
+
+                $unprocessedCancelIds = [];
+                foreach ($cancelledRows as $row) {
+                    $tt = $tiktokBySn->get($row->order_number);
+                    $reasonLower = mb_strtolower((string) ($row->cancel_reason ?? ''));
+                    $isUnpaidReason = str_contains($reasonLower, 'metode pembayaran')
+                        || str_contains($reasonLower, 'payment')
+                        || str_contains($reasonLower, 'unpaid')
+                        || str_contains($reasonLower, 'belum bayar');
+
+                    $isProvenUnprocessed = false;
+                    if ($isUnpaidReason) {
+                        $isProvenUnprocessed = true;
+                    } elseif ($tt) {
+                        $rawPayload = is_string($tt->raw_payload) ? json_decode($tt->raw_payload, true) : null;
+                        $hasRts = is_array($rawPayload) && (! empty($rawPayload['rts_time']) || ! empty($rawPayload['collection_time']));
+                        $hasRealArrangeOrPrint = $tt->shipping_arranged_at !== null
+                            || $tt->label_printed_at !== null
+                            || (int) ($tt->label_print_count ?? 0) > 0
+                            || $hasRts;
+                        $isProvenUnprocessed = ! $hasRealArrangeOrPrint;
+                    }
+
+                    if ($isProvenUnprocessed) {
+                        $unprocessedCancelIds[] = $row->id;
+                    }
+                }
+
+                if (! empty($unprocessedCancelIds)) {
+                    $delQ = DB::table('cut_off_orders')->whereIn('id', $unprocessedCancelIds);
+                    $affected += $hasDeletedAt
+                        ? $delQ->update(['deleted_at' => $nowStr])
+                        : $delQ->delete();
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('softDeleteCorruptedImportRows TT cancel cleanup notice: ' . $e->getMessage());
+        }
 
         if ($affected > 0) {
             CutOffOrder::bumpCacheVersion();

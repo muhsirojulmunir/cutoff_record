@@ -488,6 +488,7 @@ class TiktokSyncService
             $cancelBy     = ! empty($order['cancel_user']) ? ucfirst(strtolower($order['cancel_user'])) : null;
 
             // 1. Simpan atau perbarui ke tabel tiktok_orders (Pesanan Saya TikTok) untuk SEMUA STATUS pesanan
+            $syncedTiktokOrder = null;
             try {
                 if (class_exists(TiktokOrder::class) && Schema::hasTable('tiktok_orders')) {
                     $orderItemsJson = $this->buildOrderItemsJson($lineItems);
@@ -538,7 +539,7 @@ class TiktokSyncService
                         $mappedStatus = 'AWAITING_COLLECTION';
                     }
 
-                    TiktokOrder::updateOrCreate(
+                    $syncedTiktokOrder = TiktokOrder::updateOrCreate(
                         [
                             'tiktok_account_id' => $account->id,
                             'order_sn'          => $orderId,
@@ -582,15 +583,28 @@ class TiktokSyncService
 
             // 2. Pesanan Cut Off menampung pesanan yang telah diproses ("Diproses" dan seterusnya),
             //    serta pesanan yang sempat diproses lalu dibatalkan pembeli (agar admin gudang tahu dan tidak salah kirim).
+            //    JANGAN gunakan tracking_number semata sebagai tanda sudah diproses karena TikTok
+            //    sudah mengalokasikan nomor resi sebelum pembayaran/atur pengiriman/cetak resi.
             $existing = CutOffOrder::withTrashed()
                 ->where('order_number', $orderId)
                 ->orderByRaw('CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END ASC')
                 ->orderBy('id', 'asc')
                 ->first();
 
-            $wasProcessed = ($existing && ($existing->processed_at !== null || ! empty($existing->jl_number)))
-                || ! empty($order['rts_time'])
-                || ! empty($order['tracking_number']);
+            $hasJlNumber = $existing && ! empty($existing->jl_number);
+            $hasRtsOrArrangeOrPrint = ! empty($order['rts_time'])
+                || ! empty($order['collection_time'])
+                || ($syncedTiktokOrder && (
+                    $syncedTiktokOrder->shipping_arranged_at !== null
+                    || $syncedTiktokOrder->label_printed_at !== null
+                    || (int) ($syncedTiktokOrder->label_print_count ?? 0) > 0
+                ));
+            $existingProcessedNonCancelled = $existing
+                && ! $existing->trashed()
+                && $existing->processed_at !== null
+                && ! CutOffOrder::isCancelledStatus($existing->order_status);
+
+            $wasProcessed = $hasJlNumber || $hasRtsOrArrangeOrPrint || $existingProcessedNonCancelled;
 
             if (CutOffOrder::isExcludedStatus($statusText, $statusRaw, $wasProcessed)) {
                 if ($existing && ! $existing->trashed()) {
