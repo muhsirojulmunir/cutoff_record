@@ -76,8 +76,12 @@ class ShopeeChatService
                 ];
             }
 
-            $conversations = $res['response']['conversations'] ?? [];
-            $nextCursor = $res['response']['page_result']['next_cursor_scroll_id'] ?? null;
+            $conversations = $res['response']['conversations']
+                ?? $res['response']['conversation_list']
+                ?? [];
+            $nextCursor = $res['response']['page_result']['next_cursor_scroll_id']
+                ?? $res['response']['next_cursor']
+                ?? null;
 
             return [
                 'success'       => true,
@@ -146,8 +150,12 @@ class ShopeeChatService
                 ];
             }
 
-            $messages = $res['response']['messages'] ?? [];
-            $nextCursor = $res['response']['page_result']['next_scroll_id'] ?? null;
+            $messages = $res['response']['messages']
+                ?? $res['response']['message_list']
+                ?? [];
+            $nextCursor = $res['response']['page_result']['next_scroll_id']
+                ?? $res['response']['page_info']['next_cursor']
+                ?? null;
 
             return [
                 'success'     => true,

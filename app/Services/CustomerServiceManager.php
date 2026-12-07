@@ -518,6 +518,92 @@ class CustomerServiceManager
     }
 
     /**
+     * Normalisasi Unix timestamp (detik / milidetik / mikrodetik / nanodetik) agar aman untuk kolom TIMESTAMP MySQL.
+     */
+    private function normalizeChatTimestamp(mixed $raw): Carbon
+    {
+        if (empty($raw)) {
+            return now('Asia/Jakarta');
+        }
+
+        if (is_numeric($raw)) {
+            $val = (float) $raw;
+            if ($val > 1e15) {
+                $val /= 1_000_000_000;
+            } elseif ($val > 1e12) {
+                $val /= 1_000_000;
+            } elseif ($val > 1e10) {
+                $val /= 1_000;
+            }
+
+            $sec = (int) floor($val);
+            if ($sec >= 946684800 && $sec <= 2147483647) {
+                return Carbon::createFromTimestamp($sec, 'Asia/Jakarta');
+            }
+
+            return now('Asia/Jakarta');
+        }
+
+        try {
+            return Carbon::parse((string) $raw, 'Asia/Jakarta')->timezone('Asia/Jakarta');
+        } catch (\Throwable) {
+            return now('Asia/Jakarta');
+        }
+    }
+
+    /**
+     * Ekstrak teks pesan Shopee dengan aman untuk payload teks, gambar, produk, pesanan, atau string.
+     */
+    private function extractShopeeMessageText(mixed $content, string $messageType = 'text'): string
+    {
+        if (is_string($content)) {
+            $trimmed = trim($content);
+            if ($trimmed === '') {
+                return '';
+            }
+            if (str_starts_with($trimmed, '{') && str_ends_with($trimmed, '}')) {
+                $decoded = json_decode($trimmed, true);
+                if (is_array($decoded)) {
+                    $content = $decoded;
+                } else {
+                    return $trimmed;
+                }
+            } else {
+                return $trimmed;
+            }
+        }
+
+        if (is_array($content)) {
+            if (! empty($content['text'])) {
+                return trim((string) $content['text']);
+            }
+            if (! empty($content['order_sn']) || ! empty($content['order_id'])) {
+                $sn = (string) ($content['order_sn'] ?? $content['order_id']);
+                return "📦 Menanyakan Pesanan #{$sn}";
+            }
+            if (! empty($content['item_id']) || ! empty($content['product_id'])) {
+                return '👟 [Info Produk]';
+            }
+            if (! empty($content['image_url']) || ! empty($content['url']) || $messageType === 'image') {
+                return '📷 [Lampiran Gambar]';
+            }
+            if (! empty($content['sticker_id']) || $messageType === 'sticker') {
+                return '😊 [Stiker]';
+            }
+        }
+
+        $typeLower = strtolower(trim($messageType));
+        return match ($typeLower) {
+            'image' => '📷 [Lampiran Gambar]',
+            'item', 'product' => '👟 [Info Produk]',
+            'order' => '📦 [Info Pesanan]',
+            'sticker' => '😊 [Stiker]',
+            'video' => '🎥 [Lampiran Video]',
+            default => '',
+        };
+    }
+
+    /**
      * Sinkronkan pesan dan percakapan Shopee via Open Platform API.
      */
     public function syncShopeeChat(?ShopeeAccount $account = null): array
@@ -549,16 +635,33 @@ class CustomerServiceManager
             $syncedCount = 0;
 
             foreach ($apiConversations as $apiConv) {
-                $convId = (string) ($apiConv['conversation_id'] ?? '');
-                if (empty($convId)) continue;
+                if (! is_array($apiConv)) {
+                    continue;
+                }
+
+                $convId = (string) ($apiConv['conversation_id'] ?? $apiConv['id'] ?? '');
+                if ($convId === '') {
+                    continue;
+                }
 
                 $toId = $apiConv['to_id'] ?? null;
-                $toName = $apiConv['to_name'] ?? ('buyer_' . $toId);
+                $toName = trim((string) ($apiConv['to_name'] ?? $apiConv['to_user_name'] ?? ''));
+                if ($toName === '') {
+                    $toName = 'Pembeli Shopee #' . ($toId ?: substr($convId, -4));
+                }
+                $toAvatar = ! empty($apiConv['to_avatar']) ? (string) $apiConv['to_avatar'] : null;
+
                 $unread = (int) ($apiConv['unread_count'] ?? 0);
-                $lastMsgContent = $apiConv['last_message_content']['text'] ?? '';
-                $lastMsgTs = ! empty($apiConv['last_message_timestamp']) 
-                    ? Carbon::createFromTimestamp($apiConv['last_message_timestamp'], 'Asia/Jakarta') 
-                    : now('Asia/Jakarta');
+                $lastMsgType = (string) ($apiConv['latest_message_type'] ?? $apiConv['last_message_type'] ?? 'text');
+                $rawLastContent = $apiConv['last_message_content']
+                    ?? $apiConv['latest_message_content']
+                    ?? $apiConv['last_message']
+                    ?? '';
+                $lastMsgContent = $this->extractShopeeMessageText($rawLastContent, $lastMsgType);
+
+                $lastMsgTs = $this->normalizeChatTimestamp(
+                    $apiConv['last_message_timestamp'] ?? $apiConv['latest_message_timestamp'] ?? null
+                );
                 $lastMsgSender = ($apiConv['latest_message_from_id'] ?? 0) == $toId ? 'buyer' : 'seller';
 
                 $existing = CsConversation::where('external_conv_id', 'sh_' . $convId)->first();
@@ -583,9 +686,10 @@ class CustomerServiceManager
                         'channel'             => 'shopee',
                         'shop_id'             => (string) $account->shop_id,
                         'shop_name'           => $account->account_name ?: 'Record Shoes Official Shop',
-                        'buyer_id'            => (string) $toId,
+                        'buyer_id'            => $toId !== null ? (string) $toId : null,
                         'buyer_username'      => $toName,
                         'buyer_name'          => $toName,
+                        'buyer_avatar'        => $toAvatar,
                         'unread_count'        => $finalUnread,
                         'last_message'        => $lastMsgContent,
                         'last_message_time'   => $lastMsgTs,
@@ -595,31 +699,54 @@ class CustomerServiceManager
                     ]
                 );
 
-                // Tarik pesan-pesan di dalamnya
-                $msgRes = $this->shopeeChatService->getMessages($account, $convId, 25);
-                if ($msgRes['success'] && ! empty($msgRes['messages'])) {
-                    foreach ($msgRes['messages'] as $apiMsg) {
-                        $msgId = (string) ($apiMsg['message_id'] ?? '');
-                        $msgText = $apiMsg['content']['text'] ?? '';
-                        $msgSender = ($apiMsg['from_id'] ?? 0) == $toId ? 'buyer' : 'seller';
-                        $msgTs = ! empty($apiMsg['created_timestamp'])
-                            ? Carbon::createFromTimestamp($apiMsg['created_timestamp'], 'Asia/Jakarta')
-                            : now('Asia/Jakarta');
+                // Tarik riwayat pesan di dalamnya (isolasi error per percakapan agar percakapan tetap tersimpan)
+                try {
+                    $msgRes = $this->shopeeChatService->getMessages($account, $convId, 25);
+                    if ($msgRes['success'] && ! empty($msgRes['messages'])) {
+                        $latestSavedText = '';
+                        $latestSavedSender = $lastMsgSender;
+                        $chronologicalMessages = array_reverse($msgRes['messages']);
+                        foreach ($chronologicalMessages as $apiMsg) {
+                            if (! is_array($apiMsg)) {
+                                continue;
+                            }
+                            $msgId = (string) ($apiMsg['message_id'] ?? $apiMsg['id'] ?? '');
+                            $apiType = (string) ($apiMsg['message_type'] ?? 'text');
+                            $msgText = $this->extractShopeeMessageText($apiMsg['content'] ?? '', $apiType);
+                            if ($msgText === '') {
+                                continue;
+                            }
 
-                        CsMessage::updateOrCreate(
-                            [
-                                'conversation_id'     => $conv->id,
-                                'external_message_id' => $msgId ?: ('gen_' . md5($msgText . $msgTs->timestamp)),
-                            ],
-                            [
-                                'sender'       => $msgSender,
-                                'message_type' => $apiMsg['message_type'] ?? 'text',
-                                'text'         => $msgText,
-                                'status'       => 'read',
-                                'sent_at'      => $msgTs,
-                            ]
-                        );
+                            $msgSender = ($apiMsg['from_id'] ?? 0) == $toId ? 'buyer' : 'seller';
+                            $msgTs = $this->normalizeChatTimestamp($apiMsg['created_timestamp'] ?? null);
+
+                            CsMessage::updateOrCreate(
+                                [
+                                    'conversation_id'     => $conv->id,
+                                    'external_message_id' => $msgId !== '' ? $msgId : ('gen_' . md5($msgText . $msgTs->timestamp)),
+                                ],
+                                [
+                                    'sender'       => $msgSender,
+                                    'message_type' => $apiType,
+                                    'text'         => $msgText,
+                                    'status'       => 'read',
+                                    'sent_at'      => $msgTs,
+                                ]
+                            );
+
+                            $latestSavedText = $msgText;
+                            $latestSavedSender = $msgSender;
+                        }
+
+                        if ($lastMsgContent === '' && $latestSavedText !== '') {
+                            $conv->update([
+                                'last_message'        => $latestSavedText,
+                                'last_message_sender' => $latestSavedSender,
+                            ]);
+                        }
                     }
+                } catch (\Throwable $msgEx) {
+                    Log::warning('CustomerServiceManager syncShopeeChat messages notice: ' . $msgEx->getMessage());
                 }
 
                 $syncedCount++;

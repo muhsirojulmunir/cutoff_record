@@ -182,7 +182,7 @@ class CustomerServiceController extends Controller
             }
         }
 
-        $conversations = $this->csManager->getConversationsData($channel ? ['channel' => $channel] : []);
+        $conversations = $this->csManager->getConversationsData();
 
         return response()->json([
             'status'        => 'success',
