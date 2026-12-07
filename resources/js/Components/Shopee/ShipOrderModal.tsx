@@ -1765,11 +1765,23 @@ export default function ShipOrderModal({
           )}
 
           {/* Ekspedisi / Jasa Kirim Filter Chips dengan Logika Warna Kontras & Pudar */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              <span>Pilih Jasa Kirim / Ekspedisi</span>
-              <span className="text-slate-400 font-normal">
-                {allMassStats.printed} / {eligibleMassOrders.length} resi selesai dicetak
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Pilih Jasa Kirim / Ekspedisi
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg bg-[#0B132B] px-2.5 py-0.5 text-[11px] font-bold text-white tabular-nums shadow-2xs">
+                  <span>Total: {eligibleMassOrders.length} Pesanan</span>
+                </span>
+                {courierKeys.length > 1 && (
+                  <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                    ({courierKeys.length} ekspedisi)
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-500 font-medium tabular-nums">
+                <strong className="text-slate-800">{allMassStats.printed}</strong> / {eligibleMassOrders.length} resi selesai dicetak
               </span>
             </div>
 
