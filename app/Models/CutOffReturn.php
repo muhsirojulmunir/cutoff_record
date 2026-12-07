@@ -58,6 +58,8 @@ class CutOffReturn extends Model
 
     public const LOGISTICS_ISSUE_LOGISTICS_STATUSES = [
         'LOGISTICS_DELIVERY_FAILED',
+        'LOGISTICS_RETURNING_TO_SELLER',
+        'LOGISTICS_RETURNED_TO_SELLER',
         'LOGISTICS_PICKUP_FAILED',
         'LOGISTICS_LOST',
         'LOGISTICS_PICKUP_RETRY',
@@ -693,12 +695,21 @@ class CutOffReturn extends Model
         $trackingEvents = is_array($raw['_tracking_events'] ?? null) ? $raw['_tracking_events'] : [];
         $trackingTexts  = [];
         $hasCourierTracking = false;
+        $latestTrackEpoch = 0;
+        $latestTrackDesc  = '';
+        $latestTrackStage = '';
         foreach ($trackingEvents as $ev) {
             if (! is_array($ev)) {
                 continue;
             }
             $evStage = strtoupper(trim((string) ($ev['stage'] ?? $ev['logistics_status'] ?? '')));
             $evDesc  = trim((string) ($ev['description'] ?? $ev['desc'] ?? $ev['status'] ?? $ev['event'] ?? ''));
+            $evTime  = (int) ($ev['update_time'] ?? $ev['time'] ?? 0);
+            if ($evTime >= $latestTrackEpoch && ($evDesc !== '' || $evStage !== '')) {
+                $latestTrackEpoch = $evTime;
+                $latestTrackDesc  = $evDesc;
+                $latestTrackStage = $evStage;
+            }
             if (! $detectedLogisticsStatus && in_array($evStage, self::LOGISTICS_ISSUE_LOGISTICS_STATUSES, true)) {
                 $detectedLogisticsStatus = $evStage;
             }
@@ -722,6 +733,52 @@ class CutOffReturn extends Model
         if ($transitUpper !== '' && ! in_array($transitUpper, ['ORDER_PLACED', 'AWAITING_COLLECTION', 'AWAITING_PICKUP', 'READY_TO_SHIP', 'FULFILLMENT_BY_SELLER'], true)) {
             $trackingTexts[] = $transitUpper;
             $hasCourierTracking = true;
+        }
+
+        $latestCheckText = strtolower(trim($latestTrackDesc . ' ' . $latestTrackStage . ' ' . $transitUpper));
+        if ($latestCheckText !== '') {
+            $isReturnCompleted = false;
+            foreach ([
+                'returned to seller',
+                'returned to sender',
+                'delivered to sender',
+                'delivered_to_sender',
+                'return_completed',
+                'signed by sender',
+                'received by seller',
+                'paket telah dikembalikan',
+                'telah dikembalikan ke pengirim',
+                'telah dikembalikan kepada penjual',
+                'diterima kembali oleh pengirim',
+                'diterima pengirim',
+                'sudah dikembalikan',
+            ] as $doneKw) {
+                if (str_contains($latestCheckText, $doneKw)) {
+                    $isReturnCompleted = true;
+                    break;
+                }
+            }
+
+            if ($isReturnCompleted) {
+                $detectedLogisticsStatus = 'LOGISTICS_RETURNED_TO_SELLER';
+            } elseif (! $detectedLogisticsStatus || $detectedLogisticsStatus === 'LOGISTICS_DELIVERY_FAILED') {
+                foreach ([
+                    'returning to sender',
+                    'returning to seller',
+                    'return_to_sender',
+                    'return to sender',
+                    'return to seller',
+                    'sedang dikembalikan',
+                    'dalam proses pengembalian',
+                    'dikembalikan kepada penjual',
+                    'dikembalikan ke penjual',
+                ] as $retKw) {
+                    if (str_contains($latestCheckText, $retKw)) {
+                        $detectedLogisticsStatus = 'LOGISTICS_RETURNING_TO_SELLER';
+                        break;
+                    }
+                }
+            }
         }
 
         $hasCourierPickup = ! empty($raw['collection_time'])
@@ -808,16 +865,21 @@ class CutOffReturn extends Model
             return null;
         }
 
-        $shippedEpoch = $raw['collection_time']
-            ?? $raw['pickup_done_time']
-            ?? $raw['rts_time']
+        $shippedEpoch = ($latestTrackEpoch > 0 ? $latestTrackEpoch : null)
+            ?? ($raw['collection_time'] ?? null)
+            ?? ($raw['pickup_done_time'] ?? null)
+            ?? ($raw['rts_time'] ?? null)
             ?? ($order->shipping_arranged_at?->timestamp ?? null)
             ?? ($order->order_created_at?->timestamp ?? time());
+
+        $displayReason = $latestTrackDesc !== '' && ! str_contains($reasonText, $latestTrackDesc)
+            ? ($reasonText !== '' ? "{$reasonText} — {$latestTrackDesc}" : $latestTrackDesc)
+            : $reasonText;
 
         return [
             'logistics_status' => $detectedLogisticsStatus ?: 'LOGISTICS_DELIVERY_FAILED',
             'shipped_epoch'    => is_numeric($shippedEpoch) ? (int) $shippedEpoch : time(),
-            'reason'           => $reasonText !== '' ? $reasonText : 'Pengantaran gagal / Dikembalikan kepada penjual',
+            'reason'           => $displayReason !== '' ? $displayReason : 'Pengantaran gagal / Dikembalikan kepada penjual',
         ];
     }
 
@@ -862,7 +924,14 @@ class CutOffReturn extends Model
         foreach ($items as $item) {
             $qty = (int) ($item['quantity'] ?? $item['model_quantity_purchased'] ?? $item['qty'] ?? 1);
             $totalQty += max(1, $qty);
-            $name = $item['seller_sku'] ?? $item['item_sku'] ?? $item['model_sku'] ?? $item['product_name'] ?? $item['item_name'] ?? null;
+            $name = $item['sku']
+                ?? $item['seller_sku']
+                ?? $item['item_sku']
+                ?? $item['model_sku']
+                ?? $item['name']
+                ?? $item['product_name']
+                ?? $item['item_name']
+                ?? null;
             if (! empty($name)) {
                 $productNames[] = trim((string) $name);
             }
@@ -894,12 +963,19 @@ class CutOffReturn extends Model
         ]);
 
         if ($existing) {
-            $existing->update(array_merge([
+            $updates = array_merge([
                 'return_status' => 'LOGISTICS_RETURN',
                 'keterangan'    => $keterangan,
                 'barcode'       => $resi !== '' ? $resi : ($existing->barcode ?: $carrier),
                 'refund_amount' => $existing->refund_amount ?? ($order->total_amount ?? null),
-            ], $stagePayload));
+            ], $stagePayload);
+
+            if ((empty($existing->nama_barang_mp) || str_starts_with((string) $existing->nama_barang_mp, 'Produk '))
+                && ! str_starts_with($productLabel, 'Produk ')) {
+                $updates['nama_barang_mp'] = $productLabel;
+            }
+
+            $existing->update($updates);
             return 'updated';
         }
 

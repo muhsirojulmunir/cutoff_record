@@ -80,6 +80,7 @@ interface Props {
     total_awaiting_appeal?: number;
     total_otw_office?: number;
     total_logistics_issue?: number;
+    total_logistics_issue_all?: number;
     total_platform_review?: number;
     total_appeal_submitted?: number;
     total_no_appeal_needed?: number;
@@ -210,15 +211,19 @@ function getLogisticsStatusLabel(raw?: string | null): string {
     case 'DELIVERY_DONE':
     case 'ARRIVED':
       return 'Paket Tiba di Kantor';
+    case 'LOGISTICS_RETURNING_TO_SELLER':
+      return 'Dikembalikan kepada penjual';
+    case 'LOGISTICS_RETURNED_TO_SELLER':
+      return 'Sudah dikembalikan ke penjual';
     case 'LOGISTICS_DELIVERY_FAILED':
     case 'DELIVERY_FAILED':
-      return 'Pengantaran Gagal / Dikembalikan ke Penjual';
+      return 'Pengantaran gagal';
     case 'LOGISTICS_PICKUP_FAILED':
     case 'LOGISTICS_PICKUP_RETRY':
-      return 'Kendala Penjemputan Kurir';
+      return 'Masalah pemberangkatan';
     case 'LOGISTICS_LOST':
     case 'LOST':
-      return 'Paket Hilang di Pengiriman';
+      return 'Paket hilang';
     default:
       return code ? code.replace(/_/g, ' ') : 'Dalam Pengiriman Retur';
   }
@@ -236,8 +241,9 @@ function getEffectiveStage(row: ReturnRow): 'otw_office' | 'logistics_issue' | '
   if ([
     'LOGISTICS_RETURN', 'FAILED_DELIVERY',
   ].includes(st) || [
-    'LOGISTICS_DELIVERY_FAILED', 'LOGISTICS_PICKUP_FAILED', 'LOGISTICS_LOST',
-    'LOGISTICS_PICKUP_RETRY', 'LOGISTICS_INVALID', 'DELIVERY_FAILED', 'LOST',
+    'LOGISTICS_DELIVERY_FAILED', 'LOGISTICS_RETURNING_TO_SELLER', 'LOGISTICS_RETURNED_TO_SELLER',
+    'LOGISTICS_PICKUP_FAILED', 'LOGISTICS_LOST', 'LOGISTICS_PICKUP_RETRY',
+    'LOGISTICS_INVALID', 'DELIVERY_FAILED', 'LOST',
   ].includes(log)) {
     return row.tgl_terima_brg ? 'resolved' : 'logistics_issue';
   }
@@ -458,6 +464,9 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
   const awaitingTasks = stageTasks?.awaiting_appeal ?? disputeTasks ?? [];
   const otwTasks = stageTasks?.otw_office ?? [];
   const logisticsIssueTasks = stageTasks?.logistics_issue ?? [];
+  const activeLogisticsTasks = logisticsIssueTasks.filter(
+    (t) => (t.return_logistics_status || '').toUpperCase() !== 'LOGISTICS_RETURNED_TO_SELLER'
+  );
   const platformReviewTasks = stageTasks?.platform_review ?? [];
   const submittedTasks = stageTasks?.appeal_submitted ?? [];
 
@@ -465,9 +474,12 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
     if ((stageTasks?.awaiting_appeal ?? disputeTasks ?? []).length > 0) return 'awaiting_appeal';
     if ((stageTasks?.otw_office ?? []).length > 0) return 'otw_office';
     if ((stageTasks?.platform_review ?? []).length > 0) return 'platform_review';
-    if ((stageTasks?.logistics_issue ?? []).length > 0) return 'logistics_issue';
+    if (activeLogisticsTasks.length > 0) return 'logistics_issue';
     return 'appeal_submitted';
   });
+  const [widgetSearch, setWidgetSearch] = useState('');
+  const [logisticsViewMode, setLogisticsViewMode] = useState<'active' | 'all'>('active');
+  const [showAllWidgetCards, setShowAllWidgetCards] = useState(false);
 
   const [actionModal, setActionModal] = useState<{ row: ReturnRow; action: 'appeal_submitted' | 'no_appeal_needed' } | null>(null);
   const [actionNote, setActionNote] = useState('');
@@ -1212,19 +1224,22 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
 
                   <button
                     type="button"
-                    onClick={() => setActiveWidgetTab('logistics_issue')}
+                    onClick={() => {
+                      setActiveWidgetTab('logistics_issue');
+                      setShowAllWidgetCards(false);
+                    }}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
                       activeWidgetTab === 'logistics_issue'
                         ? 'bg-amber-400 text-[#0B132B] shadow-xs'
                         : 'bg-amber-500/20 text-amber-100 border border-amber-300/30 hover:bg-amber-500/30'
                     }`}
-                    title="Pesanan batal karena pengantaran gagal / kendala kurir (bukan retur pembeli)"
+                    title="Pesanan batal karena pengantaran gagal / dikembalikan kepada penjual"
                   >
                     <span>Masalah Logistik</span>
                     <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
                       activeWidgetTab === 'logistics_issue' ? 'bg-[#0B132B] text-amber-300' : 'bg-amber-400/25 text-white'
                     }`}>
-                      {summary.total_logistics_issue ?? logisticsIssueTasks.length}
+                      {summary.total_logistics_issue ?? activeLogisticsTasks.length}
                     </span>
                   </button>
                 </div>
@@ -1232,34 +1247,129 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
             </div>
 
             {/* Body Kartu per Tab */}
-            <div className="p-4 sm:p-5 bg-slate-50/70">
+            <div className="p-4 sm:p-5 bg-slate-50/70 space-y-3.5">
+              {/* Toolbar Search & Filter Aktif/Semua */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="relative flex-1 max-w-md">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                  </svg>
+                  <input
+                    type="text"
+                    value={widgetSearch}
+                    onChange={(e) => {
+                      setWidgetSearch(e.target.value);
+                      setShowAllWidgetCards(false);
+                    }}
+                    placeholder="Cari no. pesanan, resi, SKU, nama produk..."
+                    className="w-full pl-9 pr-8 py-1.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+                  />
+                  {widgetSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setWidgetSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      title="Hapus pencarian"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+
+                {activeWidgetTab === 'logistics_issue' && (
+                  <div className="inline-flex items-center gap-1 bg-white border border-slate-200 p-1 rounded-xl shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogisticsViewMode('active');
+                        setShowAllWidgetCards(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        logisticsViewMode === 'active'
+                          ? 'bg-[#0B132B] text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      Dikembalikan / Aktif ({activeLogisticsTasks.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogisticsViewMode('all');
+                        setShowAllWidgetCards(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        logisticsViewMode === 'all'
+                          ? 'bg-[#0B132B] text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      Semua Riwayat ({logisticsIssueTasks.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {(() => {
-                const activeList =
+                const baseList =
                   activeWidgetTab === 'awaiting_appeal'
                     ? awaitingTasks
                     : activeWidgetTab === 'otw_office'
                     ? otwTasks
                     : activeWidgetTab === 'logistics_issue'
-                    ? logisticsIssueTasks
+                    ? (widgetSearch.trim() !== '' || logisticsViewMode === 'all' ? logisticsIssueTasks : activeLogisticsTasks)
                     : activeWidgetTab === 'platform_review'
                     ? platformReviewTasks
                     : submittedTasks;
 
+                const q = widgetSearch.trim().toLowerCase();
+                const activeList = q === ''
+                  ? baseList
+                  : baseList.filter((t) =>
+                      (t.no_invoice_mp || '').toLowerCase().includes(q)
+                      || (t.no_retur || '').toLowerCase().includes(q)
+                      || (t.barcode || '').toLowerCase().includes(q)
+                      || (t.nama_barang_mp || '').toLowerCase().includes(q)
+                      || (t.keterangan || '').toLowerCase().includes(q)
+                    );
+
                 if (activeList.length === 0) {
                   return (
-                    <div className="py-6 text-center text-xs text-slate-500">
-                      {activeWidgetTab === 'awaiting_appeal' && 'Tidak ada paket retur yang menunggu pengajuan banding saat ini.'}
-                      {activeWidgetTab === 'otw_office' && 'Tidak ada paket retur yang sedang dalam perjalanan ke kantor.'}
-                      {activeWidgetTab === 'logistics_issue' && 'Tidak ada pesanan dengan masalah pengiriman / gagal kirim yang menunggu barang kembali.'}
-                      {activeWidgetTab === 'platform_review' && 'Tidak ada pengajuan retur yang sedang ditinjau tim marketplace.'}
-                      {activeWidgetTab === 'appeal_submitted' && 'Belum ada kasus retur aktif berstatus Sudah Diajukan Banding.'}
+                    <div className="py-6 text-center text-xs text-slate-500 space-y-2">
+                      <p>
+                        {q !== ''
+                          ? `Tidak ada data yang cocok dengan "${widgetSearch.trim()}".`
+                          : activeWidgetTab === 'awaiting_appeal'
+                          ? 'Tidak ada paket retur yang menunggu pengajuan banding saat ini.'
+                          : activeWidgetTab === 'otw_office'
+                          ? 'Tidak ada paket retur yang sedang dalam perjalanan ke kantor.'
+                          : activeWidgetTab === 'logistics_issue'
+                          ? 'Tidak ada pesanan yang sedang dikembalikan kepada penjual / pengantaran gagal.'
+                          : activeWidgetTab === 'platform_review'
+                          ? 'Tidak ada pengajuan retur yang sedang ditinjau tim marketplace.'
+                          : 'Belum ada kasus retur aktif berstatus Sudah Diajukan Banding.'}
+                      </p>
+                      {activeWidgetTab === 'logistics_issue' && q === '' && logisticsViewMode === 'active' && logisticsIssueTasks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setLogisticsViewMode('all')}
+                          className="inline-flex items-center px-3 py-1 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          Lihat {logisticsIssueTasks.length} riwayat yang sudah dikembalikan kurir
+                        </button>
+                      )}
                     </div>
                   );
                 }
 
+                const visibleList = showAllWidgetCards || q !== '' ? activeList : activeList.slice(0, 12);
+
                 return (
+                  <>
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                    {activeList.map((task) => (
+                    {visibleList.map((task) => (
                       <div key={task.id} className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex flex-col justify-between gap-3 hover:border-blue-400 transition-all">
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-2">
@@ -1282,8 +1392,8 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                               />
                             )}
                             {activeWidgetTab === 'logistics_issue' && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
-                                Masalah Logistik
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
+                                Dibatalkan
                               </span>
                             )}
                             {activeWidgetTab === 'platform_review' && (
@@ -1314,7 +1424,13 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
 
                           {(activeWidgetTab === 'otw_office' || activeWidgetTab === 'logistics_issue') && (
                             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold border border-slate-200">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold border ${
+                                (task.return_logistics_status || '').toUpperCase() === 'LOGISTICS_RETURNED_TO_SELLER'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : activeWidgetTab === 'logistics_issue'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                              }`}>
                                 {getLogisticsStatusLabel(task.return_logistics_status || task.return_status)}
                               </span>
                               {task.barcode && (
@@ -1435,6 +1551,20 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                       </div>
                     ))}
                   </div>
+                  {q === '' && activeList.length > 12 && (
+                    <div className="pt-3 flex items-center justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllWidgetCards((prev) => !prev)}
+                        className="px-4 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
+                      >
+                        {showAllWidgetCards
+                          ? 'Tampilkan lebih sedikit (12 item)'
+                          : `Tampilkan semua (${activeList.length} item)`}
+                      </button>
+                    </div>
+                  )}
+                  </>
                 );
               })()}
             </div>
@@ -1755,10 +1885,14 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                             return (
                               <div className="mt-1.5 space-y-1.5">
                                 <span
-                                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200 whitespace-nowrap"
-                                  title="Pesanan batal di pengiriman / dikembalikan kurir ke gudang"
+                                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${
+                                    (row.return_logistics_status || '').toUpperCase() === 'LOGISTICS_RETURNED_TO_SELLER'
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                  title="Status pengiriman sesuai marketplace"
                                 >
-                                  Masalah Pengiriman / Logistik
+                                  Dibatalkan · {getLogisticsStatusLabel(row.return_logistics_status || row.return_status)}
                                 </span>
                                 {canManage && (
                                   <div>

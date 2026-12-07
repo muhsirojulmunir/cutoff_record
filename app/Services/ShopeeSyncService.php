@@ -2277,7 +2277,7 @@ class ShopeeSyncService
             }
 
             // Masalah Pengiriman & Logistik (gagal kirim / dikembalikan kepada penjual setelah sempat pickup)
-            $logisticsSince = \Carbon\Carbon::createFromTimestamp($timeFrom - (16 * 86400), 'Asia/Jakarta')->startOfDay();
+            $logisticsSince = \Carbon\Carbon::createFromTimestamp($timeFrom, 'Asia/Jakarta')->startOfDay();
             $logisticsCandidates = ShopeeOrder::where('shopee_account_id', $account->id)
                 ->where(function ($q) use ($logisticsSince) {
                     $q->where('order_created_at', '>=', $logisticsSince)

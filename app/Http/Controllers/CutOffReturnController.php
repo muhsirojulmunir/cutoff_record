@@ -57,38 +57,47 @@ class CutOffReturnController extends Controller
             $awaitingCount       = CutOffReturn::query()->forStage('awaiting_appeal')->count();
             $otwCount            = CutOffReturn::query()->forStage('otw_office')->count();
             $platformReviewCount = CutOffReturn::query()->forStage('platform_review')->count();
-            $logisticsIssueCount = CutOffReturn::query()->forStage('logistics_issue')->count();
+            $logisticsIssueAllCount = CutOffReturn::query()->forStage('logistics_issue')->count();
+            $logisticsIssueCount    = CutOffReturn::query()
+                ->forStage('logistics_issue')
+                ->where(function ($q) {
+                    $q->whereNull('return_logistics_status')
+                      ->orWhere('return_logistics_status', '!=', 'LOGISTICS_RETURNED_TO_SELLER');
+                })
+                ->count();
             $submittedCount      = CutOffReturn::query()->forStage('appeal_submitted')->count();
             $noAppealCount       = CutOffReturn::query()->forStage('no_appeal_needed')->count();
 
             $summary = [
-                'total_retur'            => (int) ($rawSummary->total_retur ?? 0),
-                'total_shopee'           => (int) ($rawSummary->total_shopee ?? 0),
-                'total_tokopedia'        => (int) ($rawSummary->total_tokopedia ?? 0),
-                'total_pesanan_baru'     => (int) ($rawSummary->total_pesanan_baru ?? 0),
-                'total_needs_action'     => $awaitingCount,
-                'total_awaiting_appeal'  => $awaitingCount,
-                'total_otw_office'       => $otwCount,
-                'total_platform_review'  => $platformReviewCount,
-                'total_logistics_issue'  => $logisticsIssueCount,
-                'total_appeal_submitted' => $submittedCount,
-                'total_no_appeal_needed' => $noAppealCount,
-                'total_lainnya'          => (int) ($rawSummary->total_lainnya ?? 0),
+                'total_retur'               => (int) ($rawSummary->total_retur ?? 0),
+                'total_shopee'              => (int) ($rawSummary->total_shopee ?? 0),
+                'total_tokopedia'           => (int) ($rawSummary->total_tokopedia ?? 0),
+                'total_pesanan_baru'        => (int) ($rawSummary->total_pesanan_baru ?? 0),
+                'total_needs_action'        => $awaitingCount,
+                'total_awaiting_appeal'     => $awaitingCount,
+                'total_otw_office'          => $otwCount,
+                'total_platform_review'     => $platformReviewCount,
+                'total_logistics_issue'     => $logisticsIssueCount,
+                'total_logistics_issue_all' => $logisticsIssueAllCount,
+                'total_appeal_submitted'    => $submittedCount,
+                'total_no_appeal_needed'    => $noAppealCount,
+                'total_lainnya'             => (int) ($rawSummary->total_lainnya ?? 0),
             ];
         } catch (\Throwable $e) {
             $summary = [
-                'total_retur'            => 0,
-                'total_shopee'           => 0,
-                'total_tokopedia'        => 0,
-                'total_pesanan_baru'     => 0,
-                'total_needs_action'     => 0,
-                'total_awaiting_appeal'  => 0,
-                'total_otw_office'       => 0,
-                'total_platform_review'  => 0,
-                'total_logistics_issue'  => 0,
-                'total_appeal_submitted' => 0,
-                'total_no_appeal_needed' => 0,
-                'total_lainnya'          => 0,
+                'total_retur'               => 0,
+                'total_shopee'              => 0,
+                'total_tokopedia'           => 0,
+                'total_pesanan_baru'        => 0,
+                'total_needs_action'        => 0,
+                'total_awaiting_appeal'     => 0,
+                'total_otw_office'          => 0,
+                'total_platform_review'     => 0,
+                'total_logistics_issue'     => 0,
+                'total_logistics_issue_all' => 0,
+                'total_appeal_submitted'    => 0,
+                'total_no_appeal_needed'    => 0,
+                'total_lainnya'             => 0,
             ];
         }
 
@@ -117,8 +126,9 @@ class CutOffReturnController extends Controller
 
             $logisticsIssueTasks = CutOffReturn::query()
                 ->forStage('logistics_issue')
+                ->orderByDesc('return_shipped_at')
                 ->orderByDesc('id')
-                ->take(30)
+                ->take(120)
                 ->get();
 
             $submittedTasks = CutOffReturn::query()

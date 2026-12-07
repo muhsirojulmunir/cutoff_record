@@ -7,6 +7,7 @@ use App\Models\CutOffReturn;
 use App\Models\TiktokAccount;
 use App\Models\TiktokOrder;
 use Carbon\Carbon;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -1510,14 +1511,26 @@ class TiktokSyncService
             }
 
             // 3. Masalah Pengiriman & Logistik (gagal kirim / dikembalikan kepada penjual setelah sempat pickup)
-            $logisticsSince = Carbon::createFromTimestamp(
-                min($timeFrom - (16 * 86400), time() - (30 * 86400)),
-                'Asia/Jakarta'
-            )->startOfDay();
+            $logisticsSince = Carbon::createFromTimestamp($timeFrom, 'Asia/Jakarta')->startOfDay();
+            $activeLogisticsOrderSns = CutOffReturn::query()
+                ->forStage('logistics_issue')
+                ->where('marketplace', 'TT')
+                ->where(function ($q) {
+                    $q->whereNull('return_logistics_status')
+                      ->orWhere('return_logistics_status', '!=', 'LOGISTICS_RETURNED_TO_SELLER');
+                })
+                ->pluck('no_invoice_mp')
+                ->filter()
+                ->values()
+                ->all();
+
             $logisticsCandidates = TiktokOrder::where('tiktok_account_id', $account->id)
-                ->where(function ($q) use ($logisticsSince) {
+                ->where(function ($q) use ($logisticsSince, $activeLogisticsOrderSns) {
                     $q->where('order_created_at', '>=', $logisticsSince)
                       ->orWhere('last_synced_at', '>=', $logisticsSince);
+                    if (! empty($activeLogisticsOrderSns)) {
+                        $q->orWhereIn('order_sn', $activeLogisticsOrderSns);
+                    }
                 })
                 ->where(function ($q) {
                     $q->whereIn('order_status', ['CANCELLED', 'IN_CANCEL'])
@@ -1564,7 +1577,7 @@ class TiktokSyncService
             return;
         }
 
-        $lookbackFrom = min($timeFrom, time() - (30 * 86400));
+        $lookbackFrom = $timeFrom;
 
         try {
             $path = '/order/202309/orders/search';
@@ -1698,37 +1711,50 @@ class TiktokSyncService
             Log::warning('TikTok cancelled orders search notice: ' . $e->getMessage());
         }
 
-        // Perkaya tracking kurir untuk order CANCELLED ber-resi yang belum punya riwayat tracking
+        // Perkaya tracking kurir secara paralel untuk order CANCELLED ber-resi agar status kembali ke penjual akurat
         try {
             $sinceDate = Carbon::createFromTimestamp($lookbackFrom, 'Asia/Jakarta')->startOfDay();
+            $activeLogisticsOrderSns = CutOffReturn::query()
+                ->forStage('logistics_issue')
+                ->where('marketplace', 'TT')
+                ->where(function ($q) {
+                    $q->whereNull('return_logistics_status')
+                      ->orWhere('return_logistics_status', '!=', 'LOGISTICS_RETURNED_TO_SELLER');
+                })
+                ->pluck('no_invoice_mp')
+                ->filter()
+                ->values()
+                ->all();
+
             $needsTracking = TiktokOrder::where('tiktok_account_id', $account->id)
                 ->whereIn('order_status', ['CANCELLED', 'IN_CANCEL'])
                 ->whereNotNull('tracking_number')
                 ->where('tracking_number', '!=', '')
-                ->where(function ($q) use ($sinceDate) {
+                ->where(function ($q) use ($sinceDate, $activeLogisticsOrderSns) {
                     $q->where('order_created_at', '>=', $sinceDate)
                       ->orWhere('last_synced_at', '>=', $sinceDate);
+                    if (! empty($activeLogisticsOrderSns)) {
+                        $q->orWhereIn('order_sn', $activeLogisticsOrderSns);
+                    }
                 })
                 ->orderByDesc('id')
-                ->take(30)
+                ->take(100)
                 ->get();
 
-            $fetchedCount = 0;
+            /** @var array<int, array{candidate: TiktokOrder, raw: array<string, mixed>}> $toFetch */
+            $toFetch = [];
             foreach ($needsTracking as $candidate) {
-                if ($fetchedCount >= 20) {
-                    break;
-                }
-                if (CutOffReturn::detectLogisticsIssueFromOrder($candidate) !== null) {
-                    continue;
-                }
-
                 $raw = $candidate->raw_payload;
                 if (is_string($raw)) {
                     $raw = json_decode($raw, true);
                 }
                 $raw = is_array($raw) ? $raw : [];
+
                 if (! empty($raw['_tracking_events'])) {
-                    continue;
+                    $detectedExisting = CutOffReturn::detectLogisticsIssueFromOrder($candidate);
+                    if (($detectedExisting['logistics_status'] ?? '') === 'LOGISTICS_RETURNED_TO_SELLER') {
+                        continue;
+                    }
                 }
 
                 $reasonLower = strtolower((string) ($candidate->cancel_reason ?? $raw['cancel_reason'] ?? ''));
@@ -1742,17 +1768,56 @@ class TiktokSyncService
                     continue;
                 }
 
-                $fetchedCount++;
-                $trackData = $this->getOrderTracking($account, (string) $candidate->order_sn);
-                $trackList = $trackData['track_list'] ?? [];
-                if (! empty($trackList) || ! empty($trackData['transit_status'])) {
-                    $raw['_tracking_events'] = $trackList;
-                    if (! empty($trackData['transit_status'])) {
-                        $raw['_transit_status'] = $trackData['transit_status'];
+                $toFetch[] = ['candidate' => $candidate, 'raw' => $raw];
+                if (count($toFetch) >= 75) {
+                    break;
+                }
+            }
+
+            foreach (array_chunk($toFetch, 15) as $chunk) {
+                $responses = Http::pool(function (Pool $pool) use ($chunk, $account, $shopCipher) {
+                    foreach ($chunk as $idx => $entry) {
+                        $orderSn = (string) $entry['candidate']->order_sn;
+                        $path = "/fulfillment/202309/orders/{$orderSn}/tracking";
+                        $queryParams = [
+                            'app_key'     => (string) $account->app_key,
+                            'timestamp'   => (string) time(),
+                            'shop_cipher' => $shopCipher,
+                        ];
+                        $queryParams['sign'] = $this->generateSignature($path, $queryParams, (string) $account->app_secret, '');
+                        $url = $this->openHost . $path . '?' . http_build_query($queryParams);
+
+                        $pool->as((string) $idx)
+                            ->timeout(12)
+                            ->withHeaders([
+                                'x-tts-access-token' => (string) $account->access_token,
+                                'Content-Type'       => 'application/json',
+                            ])
+                            ->get($url);
                     }
-                    $candidate->update([
-                        'raw_payload' => json_encode($raw),
-                    ]);
+                });
+
+                foreach ($chunk as $idx => $entry) {
+                    $resp = $responses[(string) $idx] ?? null;
+                    if (! ($resp instanceof \Illuminate\Http\Client\Response) || ! $resp->successful()) {
+                        continue;
+                    }
+                    $json = $resp->json();
+                    if (($json['code'] ?? -1) !== 0) {
+                        continue;
+                    }
+                    $trackData = $json['data'] ?? [];
+                    $trackList = $trackData['track_list'] ?? [];
+                    if (! empty($trackList) || ! empty($trackData['transit_status'])) {
+                        $raw = $entry['raw'];
+                        $raw['_tracking_events'] = $trackList;
+                        if (! empty($trackData['transit_status'])) {
+                            $raw['_transit_status'] = $trackData['transit_status'];
+                        }
+                        $entry['candidate']->update([
+                            'raw_payload' => json_encode($raw),
+                        ]);
+                    }
                 }
             }
         } catch (\Throwable $e) {
