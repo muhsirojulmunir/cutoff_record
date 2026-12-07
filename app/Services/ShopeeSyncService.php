@@ -2297,6 +2297,8 @@ class ShopeeSyncService
                     $updatedCount++;
                 }
             }
+
+            CutOffReturn::pruneFalseLogisticsIssues();
         });
 
         return [

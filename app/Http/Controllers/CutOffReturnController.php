@@ -18,6 +18,7 @@ class CutOffReturnController extends Controller
     public function index(Request $request): Response
     {
         CutOffReturn::ensureReturnStageSchema();
+        CutOffReturn::pruneFalseLogisticsIssues();
 
         $filters = $request->only([
             'search',

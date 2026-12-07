@@ -1546,6 +1546,8 @@ class TiktokSyncService
                     $updatedCount++;
                 }
             }
+
+            CutOffReturn::pruneFalseLogisticsIssues();
         });
 
         $account->update([

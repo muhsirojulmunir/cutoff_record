@@ -60,10 +60,7 @@ class CutOffReturn extends Model
         'LOGISTICS_DELIVERY_FAILED',
         'LOGISTICS_RETURNING_TO_SELLER',
         'LOGISTICS_RETURNED_TO_SELLER',
-        'LOGISTICS_PICKUP_FAILED',
         'LOGISTICS_LOST',
-        'LOGISTICS_PICKUP_RETRY',
-        'LOGISTICS_INVALID',
         'DELIVERY_FAILED',
         'LOST',
     ];
@@ -781,9 +778,21 @@ class CutOffReturn extends Model
             }
         }
 
+        $hasPickedUpPackageStatus = in_array($logisticsStatus, ['LOGISTICS_PICKUP_DONE', 'LOGISTICS_DELIVERY_DONE', 'LOGISTICS_DELIVERED'], true);
+        if (! $hasPickedUpPackageStatus) {
+            foreach ($pkgList as $pkg) {
+                $pkgLog = strtoupper(trim((string) ($pkg['logistics_status'] ?? $pkg['status'] ?? '')));
+                if (in_array($pkgLog, ['LOGISTICS_PICKUP_DONE', 'LOGISTICS_DELIVERY_DONE', 'LOGISTICS_DELIVERED'], true)) {
+                    $hasPickedUpPackageStatus = true;
+                    break;
+                }
+            }
+        }
+
         $hasCourierPickup = ! empty($raw['collection_time'])
             || ! empty($raw['delivery_time'])
             || ! empty($raw['pickup_done_time'])
+            || $hasPickedUpPackageStatus
             || $hasCourierTracking;
 
         $reasonParts = array_filter([
@@ -799,13 +808,23 @@ class CutOffReturn extends Model
         $reasonText = trim(implode(' | ', array_unique(array_map('strval', $reasonParts))));
         $reasonLower = strtolower($reasonText . ' ' . implode(' ', $trackingTexts));
 
-        $isUnpaidCancel = ! $hasCourierPickup && (
+        $isPrePickupOrUnpaidCancel = ! $hasCourierPickup && (
             str_contains($reasonLower, 'unpaid')
             || str_contains($reasonLower, 'belum bayar')
             || str_contains($reasonLower, 'payment method')
             || str_contains($reasonLower, 'metode pembayaran')
             || str_contains($reasonLower, 'payment failed')
             || str_contains($reasonLower, 'pembayaran')
+            || str_contains($reasonLower, 'pembeli membatalkan')
+            || str_contains($reasonLower, 'buyer cancelled')
+            || str_contains($reasonLower, 'need to change')
+            || str_contains($reasonLower, 'change address')
+            || str_contains($reasonLower, 'ubah alamat')
+            || str_contains($reasonLower, 'ubah pesanan')
+            || str_contains($reasonLower, 'failed to ship')
+            || str_contains($reasonLower, 'didn\'t ship')
+            || str_contains($reasonLower, 'telat kirim')
+            || str_contains($reasonLower, 'auto cancel')
         );
 
         $hasFailureKeyword = false;
@@ -815,9 +834,10 @@ class CutOffReturn extends Model
                 'failed delivery',
                 'delivery attempt',
                 'unable to deliver',
+                'pengiriman paket gagal',
+                'pengantaran gagal',
                 'gagal kirim',
                 'gagal terkirim',
-                'pengantaran gagal',
                 'tidak terkirim',
                 'undeliverable',
                 'package lost',
@@ -829,17 +849,9 @@ class CutOffReturn extends Model
                 'package return',
                 'dikembalikan kepada penjual',
                 'dikembalikan ke penjual',
-                'dikembalikan',
                 'buyer refused',
                 'receiver refused',
                 'ditolak pembeli',
-                'shipping_issue',
-                'logistics',
-                'logistik',
-                'carrier',
-                'courier',
-                'kurir',
-                'lost',
             ] as $kw) {
                 if (str_contains($reasonLower, $kw)) {
                     $hasFailureKeyword = true;
@@ -848,16 +860,14 @@ class CutOffReturn extends Model
             }
         }
 
-        $hardFailureStatuses = ['LOGISTICS_DELIVERY_FAILED', 'DELIVERY_FAILED', 'LOGISTICS_LOST', 'LOST', 'LOGISTICS_PICKUP_FAILED'];
+        $hardFailureStatuses = self::LOGISTICS_ISSUE_LOGISTICS_STATUSES;
         $qualifies = false;
 
         if ($detectedLogisticsStatus && in_array($detectedLogisticsStatus, $hardFailureStatuses, true)) {
             $qualifies = true;
-        } elseif ($detectedLogisticsStatus && $isCancelledOrInCancel) {
-            $qualifies = true;
         } elseif ($isCancelledOrInCancel && $hasCourierPickup && ! empty($order->tracking_number)) {
             $qualifies = true;
-        } elseif ($hasFailureKeyword && ! $isUnpaidCancel) {
+        } elseif ($hasFailureKeyword && ! $isPrePickupOrUnpaidCancel) {
             $qualifies = true;
         }
 
@@ -996,6 +1006,59 @@ class CutOffReturn extends Model
         ], $stagePayload));
 
         return 'created';
+    }
+
+    /**
+     * Bersihkan record otomatis LGS-% yang berasal dari pembatalan pra-pickup
+     * (mis. Shopee LOGISTICS_INVALID) sehingga hanya masalah gagal kirim/barang kembali yang tersisa.
+     */
+    public static function pruneFalseLogisticsIssues(): int
+    {
+        $lgsRows = self::where('no_retur', 'like', 'LGS-%')
+            ->whereNull('tgl_terima_brg')
+            ->whereNull('dispute_action')
+            ->get(['id', 'marketplace', 'no_invoice_mp']);
+
+        if ($lgsRows->isEmpty()) {
+            return 0;
+        }
+
+        $byChannel = $lgsRows->groupBy(fn ($r) => strtoupper(trim((string) $r->marketplace)));
+        $deleteIds = [];
+
+        if ($byChannel->has('SH') && class_exists(ShopeeOrder::class)) {
+            $shRows = $byChannel->get('SH');
+            $shOrders = ShopeeOrder::whereIn('order_sn', $shRows->pluck('no_invoice_mp')->filter()->all())
+                ->get()
+                ->keyBy('order_sn');
+
+            foreach ($shRows as $row) {
+                $order = $shOrders->get($row->no_invoice_mp);
+                if ($order && self::detectLogisticsIssueFromOrder($order) === null) {
+                    $deleteIds[] = $row->id;
+                }
+            }
+        }
+
+        if ($byChannel->has('TT') && class_exists(TiktokOrder::class)) {
+            $ttRows = $byChannel->get('TT');
+            $ttOrders = TiktokOrder::whereIn('order_sn', $ttRows->pluck('no_invoice_mp')->filter()->all())
+                ->get()
+                ->keyBy('order_sn');
+
+            foreach ($ttRows as $row) {
+                $order = $ttOrders->get($row->no_invoice_mp);
+                if ($order && self::detectLogisticsIssueFromOrder($order) === null) {
+                    $deleteIds[] = $row->id;
+                }
+            }
+        }
+
+        if (empty($deleteIds)) {
+            return 0;
+        }
+
+        return (int) self::whereIn('id', $deleteIds)->forceDelete();
     }
 }
 
