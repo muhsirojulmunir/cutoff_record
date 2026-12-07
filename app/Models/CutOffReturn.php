@@ -734,25 +734,41 @@ class CutOffReturn extends Model
 
         $latestCheckText = strtolower(trim($latestTrackDesc . ' ' . $latestTrackStage . ' ' . $transitUpper));
         if ($latestCheckText !== '') {
-            $isReturnCompleted = false;
-            foreach ([
-                'returned to seller',
-                'returned to sender',
-                'delivered to sender',
-                'delivered_to_sender',
-                'return_completed',
-                'signed by sender',
-                'received by seller',
-                'paket telah dikembalikan',
-                'telah dikembalikan ke pengirim',
-                'telah dikembalikan kepada penjual',
-                'diterima kembali oleh pengirim',
-                'diterima pengirim',
-                'sudah dikembalikan',
-            ] as $doneKw) {
-                if (str_contains($latestCheckText, $doneKw)) {
-                    $isReturnCompleted = true;
-                    break;
+            $completedExactStatuses = [
+                'RETURNED', 'DELIVERED', 'RETURNED_TO_SENDER', 'RETURNED_TO_SELLER',
+                'DELIVERED_TO_SENDER', 'RETURN_COMPLETED', 'RETURN_SUCCESS', 'RETURN_DELIVERED',
+            ];
+            $isReturnCompleted = in_array($transitUpper, $completedExactStatuses, true)
+                || in_array($latestTrackStage, $completedExactStatuses, true);
+
+            if (! $isReturnCompleted) {
+                foreach ([
+                    'returned to seller',
+                    'returned to sender',
+                    'has been returned',
+                    'delivered to sender',
+                    'delivered to seller',
+                    'delivered_to_sender',
+                    'return_completed',
+                    'return completed',
+                    'return signed',
+                    'signed by sender',
+                    'signed by seller',
+                    'received by seller',
+                    'paket telah dikembalikan',
+                    'berhasil dikembalikan',
+                    'telah dikembalikan ke pengirim',
+                    'telah dikembalikan kepada penjual',
+                    'diterima kembali oleh pengirim',
+                    'diterima oleh penjual',
+                    'diterima pengirim',
+                    'paket kembali ke penjual',
+                    'sudah dikembalikan',
+                ] as $doneKw) {
+                    if (str_contains($latestCheckText, $doneKw)) {
+                        $isReturnCompleted = true;
+                        break;
+                    }
                 }
             }
 
@@ -875,7 +891,13 @@ class CutOffReturn extends Model
             return null;
         }
 
-        $shippedEpoch = ($latestTrackEpoch > 0 ? $latestTrackEpoch : null)
+        $latestEventEpoch = max(
+            $latestTrackEpoch,
+            is_numeric($raw['cancel_time'] ?? null) ? (int) $raw['cancel_time'] : 0,
+            is_numeric($raw['update_time'] ?? null) ? (int) $raw['update_time'] : 0
+        );
+
+        $shippedEpoch = ($latestEventEpoch > 0 ? $latestEventEpoch : null)
             ?? ($raw['collection_time'] ?? null)
             ?? ($raw['pickup_done_time'] ?? null)
             ?? ($raw['rts_time'] ?? null)
@@ -1010,14 +1032,14 @@ class CutOffReturn extends Model
 
     /**
      * Bersihkan record otomatis LGS-% yang berasal dari pembatalan pra-pickup
-     * (mis. Shopee LOGISTICS_INVALID) sehingga hanya masalah gagal kirim/barang kembali yang tersisa.
+     * sekaligus perbarui status & waktu kejadian terakhir berdasarkan data order yang tersimpan.
      */
     public static function pruneFalseLogisticsIssues(): int
     {
         $lgsRows = self::where('no_retur', 'like', 'LGS-%')
             ->whereNull('tgl_terima_brg')
             ->whereNull('dispute_action')
-            ->get(['id', 'marketplace', 'no_invoice_mp']);
+            ->get(['id', 'marketplace', 'no_invoice_mp', 'return_logistics_status', 'return_shipped_at']);
 
         if ($lgsRows->isEmpty()) {
             return 0;
@@ -1025,19 +1047,36 @@ class CutOffReturn extends Model
 
         $byChannel = $lgsRows->groupBy(fn ($r) => strtoupper(trim((string) $r->marketplace)));
         $deleteIds = [];
+        $syncRows = static function ($rows, $ordersBySn) use (&$deleteIds): void {
+            foreach ($rows as $row) {
+                $order = $ordersBySn->get($row->no_invoice_mp);
+                if (! $order) {
+                    continue;
+                }
+                $detected = self::detectLogisticsIssueFromOrder($order);
+                if ($detected === null) {
+                    $deleteIds[] = $row->id;
+                    continue;
+                }
+                $newStatus = $detected['logistics_status'];
+                $newShippedAt = \Carbon\Carbon::createFromTimestamp((int) $detected['shipped_epoch'], 'Asia/Jakarta');
+                $statusChanged = strtoupper((string) $row->return_logistics_status) !== $newStatus;
+                $timeChanged = ! $row->return_shipped_at || $row->return_shipped_at->timestamp !== $newShippedAt->timestamp;
+                if ($statusChanged || $timeChanged) {
+                    $row->update([
+                        'return_logistics_status' => $newStatus,
+                        'return_shipped_at'       => $newShippedAt,
+                    ]);
+                }
+            }
+        };
 
         if ($byChannel->has('SH') && class_exists(ShopeeOrder::class)) {
             $shRows = $byChannel->get('SH');
             $shOrders = ShopeeOrder::whereIn('order_sn', $shRows->pluck('no_invoice_mp')->filter()->all())
                 ->get()
                 ->keyBy('order_sn');
-
-            foreach ($shRows as $row) {
-                $order = $shOrders->get($row->no_invoice_mp);
-                if ($order && self::detectLogisticsIssueFromOrder($order) === null) {
-                    $deleteIds[] = $row->id;
-                }
-            }
+            $syncRows($shRows, $shOrders);
         }
 
         if ($byChannel->has('TT') && class_exists(TiktokOrder::class)) {
@@ -1045,13 +1084,7 @@ class CutOffReturn extends Model
             $ttOrders = TiktokOrder::whereIn('order_sn', $ttRows->pluck('no_invoice_mp')->filter()->all())
                 ->get()
                 ->keyBy('order_sn');
-
-            foreach ($ttRows as $row) {
-                $order = $ttOrders->get($row->no_invoice_mp);
-                if ($order && self::detectLogisticsIssueFromOrder($order) === null) {
-                    $deleteIds[] = $row->id;
-                }
-            }
+            $syncRows($ttRows, $ttOrders);
         }
 
         if (empty($deleteIds)) {

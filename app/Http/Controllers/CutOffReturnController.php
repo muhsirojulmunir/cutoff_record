@@ -58,12 +58,17 @@ class CutOffReturnController extends Controller
             $awaitingCount       = CutOffReturn::query()->forStage('awaiting_appeal')->count();
             $otwCount            = CutOffReturn::query()->forStage('otw_office')->count();
             $platformReviewCount = CutOffReturn::query()->forStage('platform_review')->count();
+            $sevenDaysAgo = now('Asia/Jakarta')->subDays(7)->startOfDay()->toDateTimeString();
             $logisticsIssueAllCount = CutOffReturn::query()->forStage('logistics_issue')->count();
             $logisticsIssueCount    = CutOffReturn::query()
                 ->forStage('logistics_issue')
                 ->where(function ($q) {
                     $q->whereNull('return_logistics_status')
                       ->orWhere('return_logistics_status', '!=', 'LOGISTICS_RETURNED_TO_SELLER');
+                })
+                ->where(function ($q) use ($sevenDaysAgo) {
+                    $q->whereIn(DB::raw("UPPER(COALESCE(return_logistics_status, ''))"), ['LOGISTICS_RETURNING_TO_SELLER', 'LOGISTICS_LOST'])
+                      ->orWhereRaw('COALESCE(return_shipped_at, tgl_rj, tgl_input_mp) >= ?', [$sevenDaysAgo]);
                 })
                 ->count();
             $submittedCount      = CutOffReturn::query()->forStage('appeal_submitted')->count();

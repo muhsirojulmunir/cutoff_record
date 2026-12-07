@@ -464,9 +464,19 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
   const awaitingTasks = stageTasks?.awaiting_appeal ?? disputeTasks ?? [];
   const otwTasks = stageTasks?.otw_office ?? [];
   const logisticsIssueTasks = stageTasks?.logistics_issue ?? [];
-  const activeLogisticsTasks = logisticsIssueTasks.filter(
-    (t) => (t.return_logistics_status || '').toUpperCase() !== 'LOGISTICS_RETURNED_TO_SELLER'
-  );
+
+  const isActiveLogisticsAlert = (row: ReturnRow): boolean => {
+    const logUpper = (row.return_logistics_status || '').toUpperCase();
+    if (logUpper === 'LOGISTICS_RETURNED_TO_SELLER') return false;
+    if (logUpper === 'LOGISTICS_RETURNING_TO_SELLER' || logUpper === 'LOGISTICS_LOST') return true;
+    const refDate = row.return_shipped_at || row.tgl_rj || row.tgl_input_mp;
+    if (!refDate) return false;
+    const ts = Date.parse(refDate);
+    if (Number.isNaN(ts)) return false;
+    return (Date.now() - ts) <= 7 * 86400 * 1000;
+  };
+
+  const activeLogisticsTasks = logisticsIssueTasks.filter(isActiveLogisticsAlert);
   const platformReviewTasks = stageTasks?.platform_review ?? [];
   const submittedTasks = stageTasks?.appeal_submitted ?? [];
 
@@ -1288,11 +1298,11 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                         logisticsViewMode === 'active'
-                          ? 'bg-[#0B132B] text-white'
+                          ? 'bg-amber-500 text-[#0B132B]'
                           : 'text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      Dikembalikan / Aktif ({activeLogisticsTasks.length})
+                      Aktif di MP · 7 Hari ({activeLogisticsTasks.length})
                     </button>
                     <button
                       type="button"
@@ -1311,6 +1321,18 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                   </div>
                 )}
               </div>
+
+              {activeWidgetTab === 'logistics_issue' && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-2 w-2 rounded-full bg-amber-500 shrink-0" />
+                    <span>
+                      <strong>Pembeda Khusus — Menunggu Barang Kembali dari Kurir (Bukan Retur Pembeli):</strong>{' '}
+                      menampilkan peringatan aktif 7 hari terakhir / sedang dikembalikan sesuai Seller Center. Tidak perlu ajukan banding; klik <strong>Barang Sudah Tiba</strong> saat paket sampai gudang.
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {(() => {
                 const baseList =
@@ -1369,8 +1391,17 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                 return (
                   <>
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                    {visibleList.map((task) => (
-                      <div key={task.id} className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex flex-col justify-between gap-3 hover:border-blue-400 transition-all">
+                    {visibleList.map((task) => {
+                      const isActiveLog = activeWidgetTab === 'logistics_issue' && isActiveLogisticsAlert(task);
+                      return (
+                      <div
+                        key={task.id}
+                        className={`bg-white rounded-xl p-3.5 shadow-xs flex flex-col justify-between gap-3 transition-all ${
+                          isActiveLog
+                            ? 'border-2 border-amber-400 ring-1 ring-amber-200/70'
+                            : 'border border-slate-200 hover:border-blue-400'
+                        }`}
+                      >
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-2">
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -1392,9 +1423,16 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                               />
                             )}
                             {activeWidgetTab === 'logistics_issue' && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
-                                Dibatalkan
-                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {isActiveLog && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap">
+                                    Aktif di MP
+                                  </span>
+                                )}
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
+                                  Dibatalkan
+                                </span>
+                              </div>
                             )}
                             {activeWidgetTab === 'platform_review' && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
@@ -1549,7 +1587,8 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                           )}
                         </div>
                       </div>
-                    ))}
+                    );
+                    })}
                   </div>
                   {q === '' && activeList.length > 12 && (
                     <div className="pt-3 flex items-center justify-center">
@@ -1737,8 +1776,16 @@ export default function Returns({ returns, filters, summary, disputeTasks = [], 
                 ) : (
                   returns.data.map((row, index) => {
                     const rowNumber = (returns.current_page - 1) * returns.per_page + index + 1;
+                    const rowIsActiveLog = getEffectiveStage(row) === 'logistics_issue' && isActiveLogisticsAlert(row);
                     return (
-                      <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr
+                        key={row.id}
+                        className={
+                          rowIsActiveLog
+                            ? 'bg-amber-50/35 hover:bg-amber-50/70 border-l-4 border-l-amber-400 transition-colors'
+                            : 'hover:bg-slate-50/80 transition-colors'
+                        }
+                      >
                         {/* No */}
                         <td className="py-3.5 px-3 text-center text-xs font-bold text-slate-500 whitespace-nowrap">
                           {rowNumber}
