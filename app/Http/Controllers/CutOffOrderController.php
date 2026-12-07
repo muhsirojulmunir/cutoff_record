@@ -1869,15 +1869,54 @@ XML;
             return '1';
         };
 
-        $mapOrderRow = function (CutOffOrder $order, string $tokoLabel) use ($formattedDate, &$no, $resolveSheetPackageCount): array {
+        $expandOrderRows = function (CutOffOrder $order, string $tokoLabel) use ($formattedDate, &$no, $resolveSheetPackageCount): array {
             $breakdownItems = is_array($order->financial_breakdown)
                 ? ($order->financial_breakdown['items'] ?? null)
                 : null;
+
+            if (is_array($breakdownItems) && count($breakdownItems) > 1) {
+                $expanded = [];
+                $itemTotal = count($breakdownItems);
+                foreach (array_values($breakdownItems) as $idx => $item) {
+                    $itemArr = is_array($item) ? $item : [];
+                    $itemSku = trim((string) ($itemArr['sku'] ?? ''));
+                    if ($itemSku === '' || $itemSku === '-') {
+                        $itemSku = trim((string) ($order->sku_utama ?? ''));
+                    }
+                    $itemProductName = trim((string) ($itemArr['name'] ?? ''));
+                    if ($itemProductName === '') {
+                        $itemProductName = (string) ($order->product_name ?? '');
+                    }
+
+                    $expanded[] = [
+                        'tgl'              => $formattedDate,
+                        'no'               => $no++,
+                        'toko'             => $tokoLabel,
+                        'no_pesanan'       => (string) $order->order_number,
+                        'jl_number'        => (string) ($order->jl_number ?? ''),
+                        'nama_barang'      => $this->resolveExportVarian($order, $itemArr, true),
+                        'raw_product_name' => $itemProductName,
+                        'sku_utama'        => $itemSku,
+                        'qty'              => max(1, (int) ($itemArr['qty'] ?? 1)),
+                        'paket_resi'       => $idx === 0 ? '1' : '0',
+                        'userpembeli'      => (string) ($order->buyer_username ?? ''),
+                        'est_bersih'       => (float) ($itemArr['est_net_income'] ?? 0),
+                        'pengiriman'       => (string) ($order->shipping_courier ?? ''),
+                        'is_multi_item'    => true,
+                        'item_index'       => $idx + 1,
+                        'item_total'       => $itemTotal,
+                        'is_separator'     => false,
+                    ];
+                }
+
+                return $expanded;
+            }
+
             $singleItem = (is_array($breakdownItems) && count($breakdownItems) === 1)
                 ? reset($breakdownItems)
                 : null;
 
-            return [
+            return [[
                 'tgl'              => $formattedDate,
                 'no'               => $no++,
                 'toko'             => $tokoLabel,
@@ -1885,22 +1924,29 @@ XML;
                 'jl_number'        => (string) ($order->jl_number ?? ''),
                 'nama_barang'      => $this->resolveExportVarian($order, is_array($singleItem) ? $singleItem : null),
                 'raw_product_name' => (string) ($order->product_name ?? ''),
-                'sku_utama'        => (string) ($order->sku_utama ?? ''),
+                'sku_utama'        => $this->resolveExportSku($order),
                 'qty'              => (int) ($order->qty ?? 1),
                 'paket_resi'       => $resolveSheetPackageCount($order),
                 'userpembeli'      => (string) ($order->buyer_username ?? ''),
                 'est_bersih'       => (float) ($order->est_net_income ?? 0),
                 'pengiriman'       => (string) ($order->shipping_courier ?? ''),
+                'is_multi_item'    => false,
+                'item_index'       => 1,
+                'item_total'       => 1,
                 'is_separator'     => false,
-            ];
+            ]];
         };
 
         // 1. Blok Atas: SH lalu SH_KOL tepat di bawahnya
         foreach ($shOrders as $order) {
-            $rows[] = $mapOrderRow($order, 'SH');
+            foreach ($expandOrderRows($order, 'SH') as $r) {
+                $rows[] = $r;
+            }
         }
         foreach ($shKolOrders as $order) {
-            $rows[] = $mapOrderRow($order, 'SH_KOL');
+            foreach ($expandOrderRows($order, 'SH_KOL') as $r) {
+                $rows[] = $r;
+            }
         }
 
         $hasTopGroup = $shOrders->isNotEmpty() || $shKolOrders->isNotEmpty();
@@ -1909,29 +1955,34 @@ XML;
         // 2. Baris Jeda Kosong antara blok Shopee (SH / SH_KOL) dan blok TikTok (TT / TT_KOL)
         if ($hasTopGroup && $hasBottomGroup) {
             $rows[] = [
-                'tgl'          => '',
-                'no'           => '',
-                'toko'         => '',
-                'no_pesanan'   => '',
-                'jl_number'    => '',
+                'tgl'              => '',
+                'no'               => '',
+                'toko'             => '',
+                'no_pesanan'       => '',
+                'jl_number'        => '',
                 'nama_barang'      => '',
                 'raw_product_name' => '',
-                'sku_utama'    => '',
-                'qty'          => '',
-                'paket_resi'   => '',
-                'userpembeli'  => '',
-                'est_bersih'   => '',
-                'pengiriman'   => '',
-                'is_separator' => true,
+                'sku_utama'        => '',
+                'qty'              => '',
+                'paket_resi'       => '',
+                'userpembeli'      => '',
+                'est_bersih'       => '',
+                'pengiriman'       => '',
+                'is_multi_item'    => false,
+                'is_separator'     => true,
             ];
         }
 
         // 3. Blok Bawah: TT lalu TT_KOL tepat di bawahnya
         foreach ($ttOrders as $order) {
-            $rows[] = $mapOrderRow($order, 'TT');
+            foreach ($expandOrderRows($order, 'TT') as $r) {
+                $rows[] = $r;
+            }
         }
         foreach ($ttKolOrders as $order) {
-            $rows[] = $mapOrderRow($order, 'TT_KOL');
+            foreach ($expandOrderRows($order, 'TT_KOL') as $r) {
+                $rows[] = $r;
+            }
         }
 
         // Sertakan peta NO.PESANAN => NO JL untuk pesanan 4 hari terakhir (kemarin, hari ini, dst)

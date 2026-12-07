@@ -899,4 +899,79 @@ class CutOffSyncFromSheetTest extends TestCase
         $this->assertSame(3, $cleaned);
         $this->assertSame(2, CutOffOrder::query()->count());
     }
+
+    public function test_export_for_sheet_splits_multi_item_order_with_paket_1_then_0(): void
+    {
+        config(['services.cron.sync_token' => 'tok_sheet_test_123']);
+        $today = now('Asia/Jakarta')->format('Y-m-d');
+
+        CutOffOrder::create([
+            'channel'             => 'SH',
+            'order_number'        => '2612078WR66W8Y',
+            'order_date'          => $today . ' 08:00:00',
+            'processed_at'        => $today . ' 08:05:00',
+            'buyer_username'      => 'smiling_01_g',
+            'shipping_courier'    => 'SPX Hemat',
+            'product_name'        => 'MOTOBIKE MERAH',
+            'variation_name'      => 'MOTOBIKE MERAH,28 (17cm) (+2 item)',
+            'sku_utama'           => 'RECORD-SPK19-MH-28_01273628',
+            'qty'                 => 3,
+            'package_count'       => '3',
+            'order_status'        => 'Diproses',
+            'est_net_income'      => 446980,
+            'financial_breakdown' => [
+                'subtotal_order' => 565797,
+                'est_net_income' => 446980,
+                'items'          => [
+                    [
+                        'name'           => 'RECORD SUPER KIDS',
+                        'variation'      => 'MOTOBIKE MERAH,28 (17cm)',
+                        'sku'            => 'RECORD-SPK19-MH-28_01273628',
+                        'qty'            => 1,
+                        'est_net_income' => 148993,
+                    ],
+                    [
+                        'name'           => 'RECORD SUPER KIDS',
+                        'variation'      => 'MOTOBIKE MERAH,29 (17,5cm)',
+                        'sku'            => 'RECORD-SPK19-MH-29_01273629',
+                        'qty'            => 1,
+                        'est_net_income' => 148993,
+                    ],
+                    [
+                        'name'           => 'RECORD SUPER KIDS',
+                        'variation'      => 'MOTOBIKE MERAH,30 (18cm)',
+                        'sku'            => 'RECORD-SPK19-MH-30_01273630',
+                        'qty'            => 1,
+                        'est_net_income' => 148994,
+                    ],
+                ],
+            ],
+        ]);
+
+        $res = $this->getJson("/api/cutoff/export-sheet?token=tok_sheet_test_123&date={$today}")
+            ->assertOk()
+            ->assertJsonPath('total_orders', 1)
+            ->assertJsonCount(3, 'rows')
+            ->assertJsonPath('rows.0.no', 1)
+            ->assertJsonPath('rows.0.no_pesanan', '2612078WR66W8Y')
+            ->assertJsonPath('rows.0.nama_barang', 'MOTOBIKE MERAH,28 (17cm)')
+            ->assertJsonPath('rows.0.sku_utama', 'RECORD-SPK19-MH-28_01273628')
+            ->assertJsonPath('rows.0.qty', 1)
+            ->assertJsonPath('rows.0.paket_resi', '1')
+            ->assertJsonPath('rows.0.is_multi_item', true)
+            ->assertJsonPath('rows.1.no', 2)
+            ->assertJsonPath('rows.1.no_pesanan', '2612078WR66W8Y')
+            ->assertJsonPath('rows.1.nama_barang', 'MOTOBIKE MERAH,29 (17,5cm)')
+            ->assertJsonPath('rows.1.sku_utama', 'RECORD-SPK19-MH-29_01273629')
+            ->assertJsonPath('rows.1.qty', 1)
+            ->assertJsonPath('rows.1.paket_resi', '0')
+            ->assertJsonPath('rows.1.is_multi_item', true)
+            ->assertJsonPath('rows.2.no', 3)
+            ->assertJsonPath('rows.2.no_pesanan', '2612078WR66W8Y')
+            ->assertJsonPath('rows.2.nama_barang', 'MOTOBIKE MERAH,30 (18cm)')
+            ->assertJsonPath('rows.2.sku_utama', 'RECORD-SPK19-MH-30_01273630')
+            ->assertJsonPath('rows.2.qty', 1)
+            ->assertJsonPath('rows.2.paket_resi', '0')
+            ->assertJsonPath('rows.2.est_bersih', 148994);
+    }
 }
