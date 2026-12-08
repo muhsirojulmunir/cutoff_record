@@ -32,7 +32,7 @@ class InstantOrderAlertService
 
         try {
             return Cache::store('file')->remember(
-                "instant_order_alerts_v1_{$cacheVer}",
+                "instant_order_alerts_v2_{$cacheVer}",
                 15,
                 $compute
             );
@@ -142,28 +142,55 @@ class InstantOrderAlertService
     private function formatAlertItem(string $channel, ShopeeOrder|TiktokOrder $order): array
     {
         $items = is_array($order->items_json) ? $order->items_json : [];
-        $first = is_array($items[0] ?? null) ? $items[0] : [];
-        $itemName = trim((string) ($first['item_name'] ?? $first['product_name'] ?? ''));
-        $modelName = trim((string) ($first['model_name'] ?? $first['variation_name'] ?? ''));
 
+        $lineItems = [];
         $totalQty = 0;
         foreach ($items as $it) {
             if (! is_array($it)) {
                 continue;
             }
-            $q = (int) ($it['model_quantity_purchased'] ?? $it['quantity'] ?? $it['qty'] ?? 1);
-            $totalQty += max(1, $q);
+            $sku = trim((string) (
+                $it['model_sku']
+                ?? $it['item_sku']
+                ?? $it['seller_sku']
+                ?? $it['sku']
+                ?? ''
+            ));
+            $name = trim((string) (
+                $it['item_name']
+                ?? $it['product_name']
+                ?? $it['name']
+                ?? ''
+            ));
+            $variant = trim((string) (
+                $it['model_name']
+                ?? $it['variation_name']
+                ?? $it['sku_name']
+                ?? $it['variation']
+                ?? ''
+            ));
+            $qty = max(1, (int) ($it['model_quantity_purchased'] ?? $it['quantity'] ?? $it['qty'] ?? 1));
+            $totalQty += $qty;
+
+            $lineItems[] = [
+                'sku'       => $sku !== '' ? $sku : null,
+                'name'      => $name !== '' ? $name : ('Pesanan ' . strtoupper($channel)),
+                'variation' => $variant !== '' ? $variant : null,
+                'qty'       => $qty,
+            ];
         }
+
         if ($totalQty === 0) {
             $totalQty = 1;
         }
 
-        $productSummary = $itemName !== '' ? $itemName : ('Pesanan ' . strtoupper($channel));
-        if ($modelName !== '') {
-            $productSummary .= ' · ' . $modelName;
+        $firstLine = $lineItems[0] ?? null;
+        $productSummary = $firstLine ? $firstLine['name'] : ('Pesanan ' . strtoupper($channel));
+        if ($firstLine && ! empty($firstLine['variation'])) {
+            $productSummary .= ' · ' . $firstLine['variation'];
         }
-        if (count($items) > 1) {
-            $productSummary .= ' (+' . (count($items) - 1) . ' item)';
+        if (count($lineItems) > 1) {
+            $productSummary .= ' (+' . (count($lineItems) - 1) . ' item)';
         }
 
         $createdIso = $order->order_created_at
@@ -186,7 +213,9 @@ class InstantOrderAlertService
             'order_sn'         => (string) $order->order_sn,
             'buyer_username'   => $order->buyer_username ? (string) $order->buyer_username : null,
             'shipping_carrier' => $order->shipping_carrier ? (string) $order->shipping_carrier : 'Instan',
+            'sku'              => $firstLine['sku'] ?? null,
             'product_summary'  => $productSummary,
+            'line_items'       => array_slice($lineItems, 0, 5),
             'total_qty'        => $totalQty,
             'order_created_at' => $createdIso,
             'ship_by_date'     => $shipByIso,

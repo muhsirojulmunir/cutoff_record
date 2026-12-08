@@ -62,7 +62,14 @@ export interface InstantOrderAlertItem {
   order_sn: string;
   buyer_username: string | null;
   shipping_carrier: string;
+  sku?: string | null;
   product_summary: string;
+  line_items?: Array<{
+    sku: string | null;
+    name: string;
+    variation: string | null;
+    qty: number;
+  }>;
   total_qty: number;
   order_created_at: string | null;
   ship_by_date: string | null;
