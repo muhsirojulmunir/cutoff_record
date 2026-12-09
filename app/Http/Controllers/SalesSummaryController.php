@@ -190,10 +190,15 @@ class SalesSummaryController extends Controller
             $rowHpp = $unitHpp * $qty;
 
             $fb = is_array($row->financial_breakdown) ? $row->financial_breakdown : [];
-            $rowPrice = ((float) ($fb['subtotal_order'] ?? 0) > 0)
-                ? (float) $fb['subtotal_order']
-                : (float) ($row->est_net_income ?? 0);
-            $rowDiscount = (float) ($fb['voucher_total'] ?? 0);
+            if (! empty($fb['manual_override'])) {
+                $rowPrice = (float) ($row->est_net_income ?? 0);
+                $rowDiscount = 0.0;
+            } else {
+                $rowPrice = ((float) ($fb['subtotal_order'] ?? 0) > 0)
+                    ? (float) $fb['subtotal_order']
+                    : (float) ($row->est_net_income ?? 0);
+                $rowDiscount = (float) ($fb['voucher_total'] ?? 0);
+            }
 
             $isReturn = stripos($status, 'RJ') !== false || stripos($status, 'Retur') !== false;
             if ($isReturn) {

@@ -768,14 +768,25 @@ class ShopeeSyncService
                 }
 
                 if ($existing) {
+                    $preserveManual = $existing->hasManualEstNetOverride() && ! $isOrderCancelled;
+                    $effectiveEstNet = $preserveManual ? (float) $existing->est_net_income : $estNet;
+                    $effectiveNetPayout = $preserveManual ? (float) $existing->est_net_income : $netPayout;
+                    $effectiveBreakdown = $preserveManual
+                        ? CutOffOrder::mergeFormulaIntoManualBreakdown(
+                            (array) $existing->financial_breakdown,
+                            $calc['breakdown'],
+                            $effectiveEstNet
+                        )
+                        : $calc['breakdown'];
+
                     // Update existing record (including exact order_date with time, qty, package_count, financial_breakdown)
                     $updateData = [
                         'order_date'             => $orderDate,
                         'order_status'           => $statusText,
                         'shipping_courier'       => $shippingCourier ?: $existing->shipping_courier,
                         'payment_method'         => $paymentMethod,
-                        'est_net_income'         => $estNet,
-                        'marketplace_net_payout' => $netPayout,
+                        'est_net_income'         => $effectiveEstNet,
+                        'marketplace_net_payout' => $effectiveNetPayout,
                         'keterangan_solutif'     => $keteranganSolutif ?: $existing->keterangan_solutif,
                         'sku_utama'              => $payload['sku_utama'] ?: self::normalizeSku($existing->sku_utama),
                         'product_name'           => $payload['product_name'] ?: $existing->product_name,
@@ -798,7 +809,7 @@ class ShopeeSyncService
                         $updateData['cancel_reason'] = $cancelReason ?: $existing->cancel_reason;
                     }
                     if ($hasFinancialBreakdown) {
-                        $updateData['financial_breakdown'] = $calc['breakdown'];
+                        $updateData['financial_breakdown'] = $effectiveBreakdown;
                     }
 
                     if ($existing->trashed()) {
@@ -1677,7 +1688,20 @@ class ShopeeSyncService
                         }
 
                         foreach ($ordersBySn->get($sn, collect()) as $orderModel) {
-                            $orderModel->update($updatePayload);
+                            $rowPayload = $updatePayload;
+                            if ($orderModel->hasManualEstNetOverride() && ! $isOrderCancelled) {
+                                $lockedNet = (float) $orderModel->est_net_income;
+                                $rowPayload['est_net_income'] = $lockedNet;
+                                $rowPayload['marketplace_net_payout'] = $lockedNet;
+                                if ($hasFinancialBreakdown) {
+                                    $rowPayload['financial_breakdown'] = CutOffOrder::mergeFormulaIntoManualBreakdown(
+                                        (array) $orderModel->financial_breakdown,
+                                        $calc['breakdown'],
+                                        $lockedNet
+                                    );
+                                }
+                            }
+                            $orderModel->update($rowPayload);
                         }
 
                         $updatedCount++;

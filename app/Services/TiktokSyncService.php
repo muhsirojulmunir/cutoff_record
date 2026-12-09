@@ -692,6 +692,16 @@ class TiktokSyncService
             }
 
             if ($existing) {
+                $preserveManual = $existing->hasManualEstNetOverride() && ! $isOrderCancelled && ! $isSampleOrder;
+                $effectiveNet = $preserveManual ? (float) $existing->est_net_income : $calculatedNet;
+                $effectiveBreakdown = $preserveManual
+                    ? CutOffOrder::mergeFormulaIntoManualBreakdown(
+                        (array) $existing->financial_breakdown,
+                        $breakdown,
+                        $effectiveNet
+                    )
+                    : $breakdown;
+
                 $updateFields = [
                     'order_date'             => $orderDate,
                     'channel'                => $channel,
@@ -700,8 +710,8 @@ class TiktokSyncService
                     'variation_name'         => $payload['variation_name'] ?? $existing->variation_name,
                     'qty'                    => $totalQty,
                     'package_count'          => $payload['package_count'],
-                    'est_net_income'         => $calculatedNet,
-                    'marketplace_net_payout' => $calculatedNet,
+                    'est_net_income'         => $effectiveNet,
+                    'marketplace_net_payout' => $effectiveNet,
                 ];
 
                 if ($hasProcessedAt && ! $shouldKeepProcessedAt) {
@@ -721,7 +731,7 @@ class TiktokSyncService
                     $updateFields['cancel_reason'] = $cancelReason;
                 }
                 if ($hasFinancialBreakdown) {
-                    $updateFields['financial_breakdown'] = $breakdown;
+                    $updateFields['financial_breakdown'] = $effectiveBreakdown;
                 }
 
                 if ($existing->trashed()) {
@@ -3179,11 +3189,16 @@ class TiktokSyncService
                     $isCancelled
                 );
 
-                $newNet = $newBreakdown['est_net_income'];
+                $preserveManual = $order->hasManualEstNetOverride() && ! $isCancelled;
+                $newNet = $preserveManual ? (float) $order->est_net_income : $newBreakdown['est_net_income'];
+                $finalBreakdown = $preserveManual
+                    ? CutOffOrder::mergeFormulaIntoManualBreakdown($breakdown, $newBreakdown, $newNet)
+                    : $newBreakdown;
+
                 $order->update([
                     'est_net_income'         => $newNet,
                     'marketplace_net_payout' => $newNet,
-                    'financial_breakdown'    => $newBreakdown,
+                    'financial_breakdown'    => $finalBreakdown,
                 ]);
 
                 $updatedCount++;

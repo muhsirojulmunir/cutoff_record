@@ -76,6 +76,9 @@ interface CutOffOrderFinancialBreakdown {
   fee_rate: number;
   is_cancelled?: boolean;
   est_net_income: number;
+  manual_override?: boolean;
+  manual_override_reason?: string | null;
+  formula_est_net_income?: number | null;
   items: CutOffOrderBreakdownItem[];
 }
 
@@ -870,6 +873,9 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     dpp_number: '',
     marketplace_net_payout: '',
     recheck_qty: '',
+    est_net_income: '',
+    est_net_override_reason: '',
+    reset_est_net_to_formula: false,
   });
 
   function openEditModal(order: CutOffOrder) {
@@ -882,6 +888,9 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
       dpp_number: order.dpp_number ?? '',
       marketplace_net_payout: order.marketplace_net_payout ? String(order.marketplace_net_payout) : '',
       recheck_qty: order.recheck_qty !== null ? String(order.recheck_qty) : '',
+      est_net_income: order.est_net_income !== null && order.est_net_income !== undefined ? String(Math.round(Number(order.est_net_income))) : '',
+      est_net_override_reason: order.financial_breakdown?.manual_override_reason ?? '',
+      reset_est_net_to_formula: false,
     });
   }
 
@@ -893,6 +902,18 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
       preserveScroll: true,
       onSuccess: () => setEditingOrder(null),
     });
+  }
+
+  function handleResetEstNetToFormula() {
+    if (!editingOrder) return;
+    router.put(
+      `/cut-off-orders/${editingOrder.id}`,
+      { reset_est_net_to_formula: true },
+      {
+        preserveScroll: true,
+        onSuccess: () => setEditingOrder(null),
+      }
+    );
   }
 
   // Modal Create Manual
@@ -2331,9 +2352,21 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       {canViewFinancial ? (
                         <div>
-                          <p className={`text-sm font-extrabold ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                            {formatRupiah(order.est_net_income)}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className={`text-sm font-extrabold ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                              {formatRupiah(order.est_net_income)}
+                            </p>
+                            {Boolean(order.financial_breakdown?.manual_override) && !isCancelled && (
+                              <span
+                                className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-bold uppercase tracking-wide"
+                                title={order.financial_breakdown?.manual_override_reason
+                                  ? `Diubah manual: ${order.financial_breakdown.manual_override_reason}`
+                                  : 'Est. Bersih diubah manual'}
+                              >
+                                Manual
+                              </span>
+                            )}
+                          </div>
                           <div className="flex items-center gap-2 text-[10px]">
                             {Boolean(order.financial_breakdown && Number(order.financial_breakdown.seller_voucher) > 0) && (
                               <span className="text-rose-600 font-medium">
@@ -2882,6 +2915,16 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                                 }`}>
                                   {formatRupiah(order.est_net_income)}
                                 </span>
+                                {Boolean(order.financial_breakdown?.manual_override) && !isCancelled && (
+                                  <span
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-bold uppercase tracking-wide"
+                                    title={order.financial_breakdown?.manual_override_reason
+                                      ? `Diubah manual: ${order.financial_breakdown.manual_override_reason}`
+                                      : 'Est. Bersih diubah manual'}
+                                  >
+                                    Manual
+                                  </span>
+                                )}
                                 <svg
                                   xmlns="http://www.w3.org/2000/svg"
                                   fill="none"
@@ -3172,6 +3215,80 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                     </div>
                   )}
                 </div>
+
+                {isSuperAdmin && (() => {
+                  const statusLower = String(editingOrder.order_status || '').toLowerCase();
+                  const isEditingCancelled = statusLower.includes('batal') || statusLower.includes('cancel');
+                  const isManualOverride = Boolean(editingOrder.financial_breakdown?.manual_override);
+                  const formulaRef = editingOrder.financial_breakdown?.formula_est_net_income;
+
+                  return (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-slate-900 uppercase text-[11px]">
+                            Est. Bersih Manual (Super Admin)
+                          </span>
+                          {isManualOverride && !isEditingCancelled && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[9px] font-bold uppercase">
+                              Manual
+                            </span>
+                          )}
+                        </div>
+                        {isManualOverride && !isEditingCancelled && (
+                          <button
+                            type="button"
+                            onClick={handleResetEstNetToFormula}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-[11px] font-bold cursor-pointer transition-colors"
+                          >
+                            Kembalikan ke Rumus
+                          </button>
+                        )}
+                      </div>
+
+                      {isEditingCancelled ? (
+                        <p className="text-[11px] text-slate-600">
+                          Pesanan dibatalkan tidak dapat diubah Est. Bersih-nya (otomatis Rp 0).
+                        </p>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                                Nominal Est. Bersih (Rp)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={editForm.data.est_net_income}
+                                onChange={(e) => editForm.setData('est_net_income', e.target.value)}
+                                placeholder="Masukkan nominal manual..."
+                                className="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 focus:outline-none focus:border-blue-600 font-semibold text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                                Alasan Perubahan (Opsional)
+                              </label>
+                              <input
+                                type="text"
+                                value={editForm.data.est_net_override_reason}
+                                onChange={(e) => editForm.setData('est_net_override_reason', e.target.value)}
+                                placeholder="Contoh: penyesuaian potongan / kompensasi..."
+                                className="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 focus:outline-none focus:border-blue-600 text-slate-800"
+                              />
+                            </div>
+                          </div>
+                          <p className="text-[10px] text-amber-900/80">
+                            Angka manual dikunci agar tidak tertimpa saat sync otomatis, dan langsung dipakai di Dashboard, Sales Summary, serta export Spreadsheet.
+                            {typeof formulaRef === 'number' && isManualOverride ? ` (Rumus awal: ${formatRupiah(formulaRef)})` : ''}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                   <button
@@ -4011,6 +4128,19 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                   <span>Total Est. Bersih</span>
                   <span className="text-emerald-700">{formatRupiah(Number(order.est_net_income ?? breakdown.est_net_income ?? 0))}</span>
                 </div>
+                {Boolean(order.financial_breakdown?.manual_override) && (
+                  <div className="mt-1 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5 text-[10px] text-amber-900 space-y-0.5">
+                    <div className="font-bold">Diubah manual (keluar rumus)</div>
+                    {order.financial_breakdown?.manual_override_reason && (
+                      <div>Alasan: {order.financial_breakdown.manual_override_reason}</div>
+                    )}
+                    {typeof order.financial_breakdown?.formula_est_net_income === 'number' && (
+                      <div className="text-amber-800/80">
+                        Rumus awal: {formatRupiah(order.financial_breakdown.formula_est_net_income)}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {isEstimatedFallback && (
                   <div className="text-[10px] text-amber-600 pt-0.5">
                     {isTiktok

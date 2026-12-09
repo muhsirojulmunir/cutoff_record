@@ -1290,26 +1290,83 @@ XML;
             abort(403, 'Akses ditolak. Akun Direktur / Management hanya memiliki izin melihat data (read-only).');
         }
 
+        $user = $request->user();
+        $isSuperAdmin = $user && (
+            $user->role?->name === 'Super Admin'
+            || ($user->roles && $user->roles->contains('name', 'Super Admin'))
+        );
+
         // Status Pesanan dan Ekspedisi dikunci (hanya sinkron dari marketplace / data awal, tidak bisa diubah lewat edit)
         $validated = $request->validate([
-            'jl_number'              => ['nullable', 'string', 'max:100'],
-            'info_gudang'            => ['nullable', 'string', 'max:100'],
-            'sku_pengganti'          => ['nullable', 'string', 'max:150'],
-            'variation_name'         => ['nullable', 'string', 'max:255'],
-            'keterangan_solutif'     => ['nullable', 'string'],
-            'dpp_number'             => ['nullable', 'string', 'max:100'],
-            'marketplace_net_payout' => ['nullable', 'numeric'],
-            'recheck_qty'            => ['nullable', 'integer'],
+            'jl_number'                => ['nullable', 'string', 'max:100'],
+            'info_gudang'              => ['nullable', 'string', 'max:100'],
+            'sku_pengganti'            => ['nullable', 'string', 'max:150'],
+            'variation_name'           => ['nullable', 'string', 'max:255'],
+            'keterangan_solutif'       => ['nullable', 'string'],
+            'dpp_number'               => ['nullable', 'string', 'max:100'],
+            'marketplace_net_payout'   => ['nullable', 'numeric'],
+            'recheck_qty'              => ['nullable', 'integer'],
+            'est_net_income'           => ['nullable', 'numeric', 'min:0'],
+            'est_net_override_reason'  => ['nullable', 'string', 'max:255'],
+            'reset_est_net_to_formula' => ['nullable', 'boolean'],
         ]);
+
+        $resetToFormula = ! empty($validated['reset_est_net_to_formula']);
+        $overrideReason = $validated['est_net_override_reason'] ?? null;
+        $incomingEstNet = array_key_exists('est_net_income', $validated) && $validated['est_net_income'] !== null && $validated['est_net_income'] !== ''
+            ? round((float) $validated['est_net_income'], 2)
+            : null;
+        unset($validated['est_net_income'], $validated['est_net_override_reason'], $validated['reset_est_net_to_formula']);
 
         if (array_key_exists('jl_number', $validated)) {
             $jlTrimmed = trim((string) ($validated['jl_number'] ?? ''));
             $validated['jl_number'] = $jlTrimmed !== '' ? $jlTrimmed : null;
         }
 
+        $isOrderCancelled = CutOffOrder::isCancelledStatus($cutOffOrder->order_status);
+
+        if ($isSuperAdmin) {
+            if ($resetToFormula) {
+                $restored = CutOffOrder::restoreFormulaBreakdown(
+                    is_array($cutOffOrder->financial_breakdown) ? $cutOffOrder->financial_breakdown : null,
+                    (float) ($cutOffOrder->est_net_income ?? 0)
+                );
+                $validated['est_net_income'] = $isOrderCancelled ? 0.0 : $restored['est_net_income'];
+                $validated['marketplace_net_payout'] = $validated['est_net_income'];
+                if (Schema::hasColumn('cut_off_orders', 'financial_breakdown')) {
+                    $validated['financial_breakdown'] = $restored['financial_breakdown'];
+                }
+            } elseif ($incomingEstNet !== null) {
+                $currentEstNet = round((float) ($cutOffOrder->est_net_income ?? 0), 2);
+                $existingReason = is_array($cutOffOrder->financial_breakdown)
+                    ? (string) ($cutOffOrder->financial_breakdown['manual_override_reason'] ?? '')
+                    : '';
+                $reasonChanged = trim((string) ($overrideReason ?? '')) !== $existingReason;
+                $valueChanged = abs($incomingEstNet - $currentEstNet) >= 0.01;
+
+                if ($valueChanged || ($cutOffOrder->hasManualEstNetOverride() && $reasonChanged)) {
+                    if ($isOrderCancelled) {
+                        return back()->with('error', 'Pesanan yang dibatalkan tidak dapat diubah Est. Bersih-nya (tetap Rp 0).');
+                    }
+                    $validated['est_net_income'] = $incomingEstNet;
+                    $validated['marketplace_net_payout'] = $incomingEstNet;
+                    if (Schema::hasColumn('cut_off_orders', 'financial_breakdown')) {
+                        $validated['financial_breakdown'] = CutOffOrder::buildManualEstNetBreakdown(
+                            is_array($cutOffOrder->financial_breakdown) ? $cutOffOrder->financial_breakdown : null,
+                            $currentEstNet,
+                            $incomingEstNet,
+                            $overrideReason
+                        );
+                    }
+                }
+            }
+        }
+
         $cutOffOrder->update($validated);
 
-        return back()->with('success', "Pesanan #{$cutOffOrder->order_number} berhasil diperbarui.");
+        return back()->with('success', $resetToFormula && $isSuperAdmin
+            ? "Est. Bersih pesanan #{$cutOffOrder->order_number} berhasil dikembalikan ke rumus."
+            : "Pesanan #{$cutOffOrder->order_number} berhasil diperbarui.");
     }
 
     /**

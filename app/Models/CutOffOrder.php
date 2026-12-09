@@ -151,6 +151,159 @@ class CutOffOrder extends Model
     }
 
     /**
+     * Cek apakah Est. Bersih pesanan ini sedang dikunci dengan nilai manual (override Super Admin).
+     */
+    public function hasManualEstNetOverride(): bool
+    {
+        return is_array($this->financial_breakdown) && ! empty($this->financial_breakdown['manual_override']);
+    }
+
+    /**
+     * Distribusikan total Est. Bersih manual secara proporsional ke tiap item breakdown
+     * agar export Excel & Spreadsheet (multi-item) tetap cocok dengan total manual.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    public static function distributeManualEstNetToItems(array $items, float $manualTotal): array
+    {
+        $count = count($items);
+        if ($count === 0) {
+            return [];
+        }
+
+        $manualTotal = round(max(0.0, $manualTotal), 2);
+        $weights = [];
+        $weightSum = 0.0;
+        foreach ($items as $idx => $it) {
+            $w = (float) ($it['est_net_income'] ?? 0);
+            if ($w <= 0) {
+                $w = (float) ($it['subtotal'] ?? 0);
+            }
+            if ($w <= 0) {
+                $w = max(1.0, (float) ($it['qty'] ?? 1));
+            }
+            $weights[$idx] = $w;
+            $weightSum += $w;
+        }
+
+        $allocated = 0.0;
+        $result = [];
+        $lastIdx = $count - 1;
+        foreach (array_values($items) as $i => $it) {
+            if ($i === $lastIdx) {
+                $share = round(max(0.0, $manualTotal - $allocated), 2);
+            } else {
+                $ratio = $weightSum > 0 ? ($weights[$i] / $weightSum) : (1 / $count);
+                $share = round($manualTotal * $ratio, 2);
+                $allocated += $share;
+            }
+            $it['est_net_income'] = $share;
+            $result[] = $it;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Bangun struktur financial_breakdown saat Super Admin menetapkan Est. Bersih manual.
+     */
+    public static function buildManualEstNetBreakdown(
+        ?array $currentBreakdown,
+        float $currentEstNet,
+        float $manualAmount,
+        ?string $reason = null
+    ): array {
+        $fb = is_array($currentBreakdown) ? $currentBreakdown : [];
+        $manualAmount = round(max(0.0, $manualAmount), 2);
+        $alreadyManual = ! empty($fb['manual_override']);
+
+        if (! $alreadyManual) {
+            $fb['formula_est_net_income'] = round(
+                isset($fb['est_net_income']) && is_numeric($fb['est_net_income'])
+                    ? (float) $fb['est_net_income']
+                    : $currentEstNet,
+                2
+            );
+            if (! empty($fb['items']) && is_array($fb['items'])) {
+                $fb['formula_items'] = $fb['items'];
+            }
+        }
+
+        $baseItems = ! empty($fb['formula_items']) && is_array($fb['formula_items'])
+            ? $fb['formula_items']
+            : (! empty($fb['items']) && is_array($fb['items']) ? $fb['items'] : []);
+
+        if (! empty($baseItems)) {
+            $fb['items'] = self::distributeManualEstNetToItems($baseItems, $manualAmount);
+        }
+
+        $trimmedReason = trim((string) ($reason ?? ''));
+        $fb['manual_override'] = true;
+        $fb['manual_override_reason'] = $trimmedReason !== '' ? $trimmedReason : null;
+        $fb['est_net_income'] = $manualAmount;
+
+        return $fb;
+    }
+
+    /**
+     * Perbarui data rumus terbaru dari hasil sinkronisasi tanpa menimpa angka manual yang dikunci.
+     */
+    public static function mergeFormulaIntoManualBreakdown(
+        array $existingBreakdown,
+        array $newFormulaBreakdown,
+        float $lockedEstNet
+    ): array {
+        $lockedEstNet = round(max(0.0, $lockedEstNet), 2);
+        $merged = $newFormulaBreakdown;
+
+        $merged['formula_est_net_income'] = round((float) ($newFormulaBreakdown['est_net_income'] ?? 0), 2);
+        if (! empty($newFormulaBreakdown['items']) && is_array($newFormulaBreakdown['items'])) {
+            $merged['formula_items'] = $newFormulaBreakdown['items'];
+            $merged['items'] = self::distributeManualEstNetToItems($newFormulaBreakdown['items'], $lockedEstNet);
+        }
+
+        $merged['manual_override'] = true;
+        $merged['manual_override_reason'] = $existingBreakdown['manual_override_reason'] ?? null;
+        $merged['est_net_income'] = $lockedEstNet;
+
+        return $merged;
+    }
+
+    /**
+     * Kembalikan Est. Bersih & breakdown ke nilai rumus sebelum override manual.
+     *
+     * @return array{est_net_income: float, financial_breakdown: ?array<string, mixed>}
+     */
+    public static function restoreFormulaBreakdown(?array $currentBreakdown, float $fallbackEstNet = 0.0): array
+    {
+        $fb = is_array($currentBreakdown) ? $currentBreakdown : [];
+        $formulaEst = isset($fb['formula_est_net_income']) && is_numeric($fb['formula_est_net_income'])
+            ? round((float) $fb['formula_est_net_income'], 2)
+            : round($fallbackEstNet, 2);
+
+        if (! empty($fb['formula_items']) && is_array($fb['formula_items'])) {
+            $fb['items'] = $fb['formula_items'];
+        }
+
+        unset(
+            $fb['manual_override'],
+            $fb['manual_override_reason'],
+            $fb['formula_est_net_income'],
+            $fb['formula_items']
+        );
+
+        if (! empty($fb)) {
+            $fb['est_net_income'] = $formulaEst;
+        }
+
+        return [
+            'est_net_income'      => $formulaEst,
+            'financial_breakdown' => ! empty($fb) ? $fb : null,
+        ];
+    }
+
+    /**
      * Tentukan apakah status pesanan dibatalkan (baik dari statusText maupun rawStatus).
      */
     public static function isCancelledStatus(?string $statusText, ?string $rawStatus = null): bool
