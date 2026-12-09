@@ -2092,7 +2092,7 @@ XML;
 
         $schemaCacheKey = 'cut_off_processed_at_schema_v2';
         $cleanupCacheKey = 'cut_off_processed_at_cleanup_v3';
-        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v3';
+        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v4';
         $hasSchemaCache = false;
         $hasCleanupCache = false;
         $hasCorruptedCleanupCache = false;
@@ -2425,7 +2425,8 @@ XML;
 
         if ($ch !== '' && (
             str_starts_with($ch, '#')
-            || in_array(strtolower($ch), ['tanggal', 'tgl', 'date', 'n/a', 'na', '-', '--', 'null'], true)
+            || preg_match('/^(JL|RJ|DPP)[\/\-_]|^TEST\-/i', $ch) === 1
+            || in_array(strtolower($ch), ['tanggal', 'tgl', 'date', 'n/a', 'na', '-', '--', 'null', 'manual'], true)
             || preg_match('/^\d+$/', $ch) === 1
             || preg_match('/^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}$/', $ch) === 1
         )) {
@@ -2466,6 +2467,14 @@ XML;
                     'Nomor Bukti', 'No. Bukti', 'No Bukti', 'Nomor Faktur', 'No. Faktur', 'No Faktur',
                 ])
                 ->orWhere('channel', 'like', '#%')
+                ->orWhere('channel', 'like', 'JL/%')
+                ->orWhere('channel', 'like', 'JL-%')
+                ->orWhere('channel', 'like', 'RJ/%')
+                ->orWhere('channel', 'like', 'RJ-%')
+                ->orWhere('channel', 'like', 'DPP/%')
+                ->orWhere('channel', 'like', 'DPP-%')
+                ->orWhere('channel', 'like', 'TEST-%')
+                ->orWhereRaw("UPPER(TRIM(COALESCE(channel, ''))) = 'MANUAL'")
                 ->orWhereIn('channel', ['0', '1', '-', '--', 'N/A', 'n/a', 'Tanggal', 'Tgl', 'Date'])
                 ->orWhere('channel', 'like', '__-__-__')
                 ->orWhere('channel', 'like', '__-__-____')
@@ -2476,6 +2485,10 @@ XML;
         $affected = $hasDeletedAt
             ? $query->update(['deleted_at' => $nowStr])
             : $query->delete();
+
+        if ($affected > 0) {
+            CutOffOrder::bumpCacheVersion();
+        }
 
         // Bersihkan juga pesanan TikTok yang dibatalkan sebelum atur pengiriman / cetak resi (efek bug tracking_number lama)
         try {
