@@ -12,13 +12,14 @@ use Illuminate\Support\Facades\Schema;
 
 class ShopeeOrderRecorder
 {
-    private const SCHEMA_CACHE_KEY = 'shopee_orders_schema_exists_v1';
+    private const SCHEMA_CACHE_KEY = 'shopee_orders_schema_exists_v2';
 
     private bool $schemaEnsured = false;
 
     public function resetSchemaCache(): void
     {
         $this->schemaEnsured = false;
+        ShopeeOrder::resetSchemaFlags();
         try {
             Cache::store('file')->forget(self::SCHEMA_CACHE_KEY);
         } catch (\Throwable) {
@@ -49,6 +50,17 @@ class ShopeeOrderRecorder
         try {
             if (! Schema::hasTable('shopee_orders')) {
                 Schema::create('shopee_orders', ShopeeOrder::buildSchemaCallback());
+            } elseif (! Schema::hasColumn('shopee_orders', 'checkout_shipping_carrier')) {
+                Schema::table('shopee_orders', function ($table): void {
+                    $table->string('checkout_shipping_carrier', 120)->nullable()->index()->after('shipping_carrier');
+                });
+                ShopeeOrder::resetSchemaFlags();
+                try {
+                    Cache::store('file')->forget('shopee_orders_light_cols_v1');
+                    Cache::store('file')->forget('shopee_orders_light_cols_v2');
+                } catch (\Throwable) {
+                    // Abaikan error cache file
+                }
             }
             if (Schema::hasTable('shopee_orders')) {
                 $this->schemaEnsured = true;
@@ -132,6 +144,12 @@ class ShopeeOrderRecorder
                 }
                 $shippingCarrier = $shippingCarrier !== '' ? $shippingCarrier : $existing?->shipping_carrier;
 
+                $checkoutShippingCarrier = trim((string) ($order['checkout_shipping_carrier'] ?? ''));
+                if ($checkoutShippingCarrier === '') {
+                    $checkoutShippingCarrier = (string) ($this->extractFirstPackageString($packageList, 'checkout_shipping_carrier') ?? '');
+                }
+                $checkoutShippingCarrier = $checkoutShippingCarrier !== '' ? $checkoutShippingCarrier : $existing?->checkout_shipping_carrier;
+
                 $trackingNumber = trim((string) ($order['tracking_number'] ?? ''));
                 if ($trackingNumber === '') {
                     $trackingNumber = (string) ($this->extractFirstPackageString($packageList, 'tracking_number') ?? '');
@@ -177,10 +195,11 @@ class ShopeeOrderRecorder
 
                 $attributes = [
                     'package_number'         => $packageNumber,
-                    'order_status'           => $orderStatus,
-                    'logistics_status'       => $logisticsStatus,
-                    'shipping_carrier'       => $shippingCarrier,
-                    'tracking_number'        => $trackingNumber,
+                    'order_status'              => $orderStatus,
+                    'logistics_status'          => $logisticsStatus,
+                    'shipping_carrier'          => $shippingCarrier,
+                    'checkout_shipping_carrier' => $checkoutShippingCarrier,
+                    'tracking_number'           => $trackingNumber,
                     'buyer_user_id'          => ! empty($order['buyer_user_id']) ? (int) $order['buyer_user_id'] : $existing?->buyer_user_id,
                     'buyer_username'         => ! empty($order['buyer_username']) ? (string) $order['buyer_username'] : $existing?->buyer_username,
                     'buyer_note'             => $buyerNote ?? $existing?->buyer_note,
@@ -208,6 +227,7 @@ class ShopeeOrderRecorder
                     || (string) ($existing->logistics_status ?? '') !== (string) ($logisticsStatus ?? '')
                     || (string) ($existing->tracking_number ?? '') !== (string) ($trackingNumber ?? '')
                     || (string) ($existing->shipping_carrier ?? '') !== (string) ($shippingCarrier ?? '')
+                    || (string) ($existing->checkout_shipping_carrier ?? '') !== (string) ($checkoutShippingCarrier ?? '')
                     || (string) ($existing->cancel_by ?? '') !== (string) ($attributes['cancel_by'] ?? '')
                     || (string) ($existing->cancel_reason ?? '') !== (string) ($attributes['cancel_reason'] ?? '')
                     || (string) ($existing->buyer_cancel_reason ?? '') !== (string) ($attributes['buyer_cancel_reason'] ?? '');

@@ -95,6 +95,7 @@ class ShopeeOrder extends Model
         'order_status',
         'logistics_status',
         'shipping_carrier',
+        'checkout_shipping_carrier',
         'tracking_number',
         'fulfillment_method',
         'buyer_user_id',
@@ -232,19 +233,86 @@ class ShopeeOrder extends Model
         return $query;
     }
 
+    private static ?bool $checkoutCarrierColumnExists = null;
+
+    public static function resetSchemaFlags(): void
+    {
+        self::$checkoutCarrierColumnExists = null;
+    }
+
+    private static function hasCheckoutCarrierColumn(): bool
+    {
+        if (self::$checkoutCarrierColumnExists === true && ! app()->runningUnitTests()) {
+            return true;
+        }
+
+        try {
+            $exists = \Illuminate\Support\Facades\Schema::hasTable('shopee_orders')
+                && \Illuminate\Support\Facades\Schema::hasColumn('shopee_orders', 'checkout_shipping_carrier');
+            if ($exists) {
+                self::$checkoutCarrierColumnExists = true;
+            }
+
+            return $exists;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * @param  array<int, string>  $likePatterns
+     */
+    private static function buildCarrierMatchSql(string $column, array $likePatterns): string
+    {
+        $columns = [$column];
+        if ($column === 'shipping_carrier' && self::hasCheckoutCarrierColumn()) {
+            $columns[] = 'checkout_shipping_carrier';
+        }
+
+        $clauses = [];
+        foreach ($columns as $colName) {
+            $col = "LOWER(COALESCE({$colName}, ''))";
+            foreach ($likePatterns as $pattern) {
+                $clauses[] = "{$col} LIKE '{$pattern}'";
+            }
+        }
+
+        return '(' . implode(' OR ', $clauses) . ')';
+    }
+
     public static function instantCarrierPredicateSql(string $column = 'shipping_carrier'): string
     {
-        $col = "LOWER(COALESCE({$column}, ''))";
-
-        return "({$col} LIKE '%instan%' OR {$col} LIKE '%sameday%' OR {$col} LIKE '%same day%' OR {$col} LIKE '%gosend%' OR {$col} LIKE '%grab%')";
+        return self::buildCarrierMatchSql($column, [
+            '%instan%',
+            '%sameday%',
+            '%same day%',
+            '%gosend%',
+            '%grab%',
+        ]);
     }
 
     public static function kilatCarrierPredicateSql(string $column = 'shipping_carrier'): string
     {
-        $col = "LOWER(COALESCE({$column}, ''))";
         $instant = self::instantCarrierPredicateSql($column);
+        $kilat = self::buildCarrierMatchSql($column, [
+            '%kilat%',
+            '%next day%',
+            '%nextday%',
+            '%next_day%',
+            '%besok%',
+            '%sicepat best%',
+            '%jne yes%',
+            '%j&t super%',
+            '%jnt super%',
+            '%pos express%',
+            '%tiki ons%',
+            '%paxel%',
+            '%prioritas%',
+            '%express delivery%',
+            '%fast shipping%',
+        ]);
 
-        return "(NOT {$instant} AND ({$col} LIKE '%kilat%' OR {$col} LIKE '%next day%' OR {$col} LIKE '%nextday%' OR {$col} LIKE '%sicepat best%' OR {$col} LIKE '%jne yes%' OR {$col} LIKE '%prioritas%'))";
+        return "(NOT {$instant} AND {$kilat})";
     }
 
     public function scopeForOrderType(Builder $query, ?string $orderType): Builder
@@ -299,14 +367,38 @@ class ShopeeOrder extends Model
 
     public function isInstant(): bool
     {
-        $carrier = strtolower((string) $this->shipping_carrier);
+        $carrier = strtolower(trim(((string) $this->shipping_carrier) . ' ' . ((string) ($this->checkout_shipping_carrier ?? ''))));
 
         return str_contains($carrier, 'instan')
-            || str_contains($carrier, 'instant')
             || str_contains($carrier, 'sameday')
             || str_contains($carrier, 'same day')
             || str_contains($carrier, 'gosend')
             || str_contains($carrier, 'grab');
+    }
+
+    public function isKilat(): bool
+    {
+        if ($this->isInstant()) {
+            return false;
+        }
+
+        $carrier = strtolower(trim(((string) $this->shipping_carrier) . ' ' . ((string) ($this->checkout_shipping_carrier ?? ''))));
+
+        return str_contains($carrier, 'kilat')
+            || str_contains($carrier, 'next day')
+            || str_contains($carrier, 'nextday')
+            || str_contains($carrier, 'next_day')
+            || str_contains($carrier, 'besok')
+            || str_contains($carrier, 'sicepat best')
+            || str_contains($carrier, 'jne yes')
+            || str_contains($carrier, 'j&t super')
+            || str_contains($carrier, 'jnt super')
+            || str_contains($carrier, 'pos express')
+            || str_contains($carrier, 'tiki ons')
+            || str_contains($carrier, 'paxel')
+            || str_contains($carrier, 'prioritas')
+            || str_contains($carrier, 'express delivery')
+            || str_contains($carrier, 'fast shipping');
     }
 
     public static function statusLabel(string $rawStatus): string
@@ -336,6 +428,7 @@ class ShopeeOrder extends Model
             $table->string('order_status', 40)->default('READY_TO_SHIP')->index();
             $table->string('logistics_status', 64)->nullable();
             $table->string('shipping_carrier', 120)->nullable()->index();
+            $table->string('checkout_shipping_carrier', 120)->nullable()->index();
             $table->string('tracking_number', 100)->nullable()->index();
             $table->string('fulfillment_method', 30)->nullable()->index();
             $table->unsignedBigInteger('buyer_user_id')->nullable();

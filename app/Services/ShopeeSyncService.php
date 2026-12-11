@@ -589,7 +589,7 @@ class ShopeeSyncService
                 }
                 if ($totalQty <= 0) $totalQty = 1;
 
-                // 3. Extract shipping courier from root or package_list
+                // 3. Extract shipping courier from root, package_list, or checkout option
                 $shippingCourier = $order['shipping_carrier'] ?? null;
                 if (empty($shippingCourier) && ! empty($order['package_list'])) {
                     foreach ($order['package_list'] as $pkg) {
@@ -598,6 +598,9 @@ class ShopeeSyncService
                             break;
                         }
                     }
+                }
+                if (empty($shippingCourier) && ! empty($order['checkout_shipping_carrier'])) {
+                    $shippingCourier = $order['checkout_shipping_carrier'];
                 }
 
                 // 4. Determine order status, payment method, and cancellation details
@@ -1086,7 +1089,7 @@ class ShopeeSyncService
         $baseStr = sprintf('%s%s%s%s%s', $partnerId, $path, $timestamp, $accessToken, $shopId);
         $sign    = hash_hmac('sha256', $baseStr, $partnerKey);
 
-        $defaultOptionalFields = 'buyer_user_id,buyer_username,recipient_address,item_list,package_list,shipping_carrier,total_amount,cancel_by,cancel_reason,buyer_cancel_reason,payment_info,payment_method,ship_by_date,message_to_seller,note,estimated_shipping_fee,cod';
+        $defaultOptionalFields = 'buyer_user_id,buyer_username,recipient_address,item_list,package_list,shipping_carrier,checkout_shipping_carrier,total_amount,cancel_by,cancel_reason,buyer_cancel_reason,payment_info,payment_method,ship_by_date,message_to_seller,note,estimated_shipping_fee,cod';
 
         $queryParams = [
             'partner_id'               => $partnerId,

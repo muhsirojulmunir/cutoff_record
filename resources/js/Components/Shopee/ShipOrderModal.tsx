@@ -333,6 +333,7 @@ export default function ShipOrderModal({
   const [massPickupDate, setMassPickupDate] = useState<string>('');
   const [massPickupTimeId, setMassPickupTimeId] = useState<string>('');
   const [massBranchId, setMassBranchId] = useState<number | null>(null);
+  const [massSlug, setMassSlug] = useState<string>('');
   const [massSenderName, setMassSenderName] = useState<string>('');
   const [massExecutingMethod, setMassExecutingMethod] = useState<'pickup' | 'dropoff' | null>(null);
   const [massResult, setMassResult] = useState<ShopeeMassShipResult | null>(null);
@@ -374,6 +375,7 @@ export default function ShipOrderModal({
     setSenderRealName('');
     setTrackingNumber('');
     setManualBranchId('');
+    setMassSlug('');
     setMassSenderName('');
     setShowOtherAddresses(false);
     setShowMassAddressPicker(false);
@@ -410,9 +412,11 @@ export default function ShipOrderModal({
 
     const controller = new AbortController();
     const orderSn = order.order_sn;
-    const pkgQuery = order.package_number
-      ? `?package_number=${encodeURIComponent(order.package_number)}`
-      : '';
+    const isSplitOrder = Array.isArray(order.package_list_json) && order.package_list_json.length > 1;
+    const pkgQuery =
+      isSplitOrder && order.package_number
+        ? `?package_number=${encodeURIComponent(order.package_number)}`
+        : '';
 
     setLoadingParams(true);
     setParamsError(null);
@@ -523,8 +527,10 @@ export default function ShipOrderModal({
 
   const needsNonIntegratedTrackingNo =
     nonIntegratedInfoNeeded.includes('tracking_no') ||
-    nonIntegratedInfoNeeded.includes('tracking_number');
+    nonIntegratedInfoNeeded.includes('tracking_number') ||
+    Boolean(shippingParams?.non_integrated?.tracking_no_required);
 
+  const needsPickupAddressId = pickupInfoNeeded.includes('address_id') || pickupAddresses.length > 0;
   const needsBranchId = dropoffInfoNeeded.includes('branch_id') || dropoffBranches.length > 0;
   const needsSlug = dropoffInfoNeeded.includes('slug') || dropoffSlugs.length > 0;
 
@@ -683,9 +689,13 @@ export default function ShipOrderModal({
 
     const controller = new AbortController();
     const orderSn = sampleOrderForCourier.order_sn;
-    const pkgQuery = sampleOrderForCourier.package_number
-      ? `?package_number=${encodeURIComponent(sampleOrderForCourier.package_number)}`
-      : '';
+    const isSampleSplit =
+      Array.isArray(sampleOrderForCourier.package_list_json) &&
+      sampleOrderForCourier.package_list_json.length > 1;
+    const pkgQuery =
+      isSampleSplit && sampleOrderForCourier.package_number
+        ? `?package_number=${encodeURIComponent(sampleOrderForCourier.package_number)}`
+        : '';
 
     setLoadingCourierParams(true);
     setCourierParamsError(null);
@@ -760,6 +770,9 @@ export default function ShipOrderModal({
     if (branches.length > 0) {
       setMassBranchId(branches[0].branch_id);
     }
+
+    const slugs = activeShippingParams.dropoff?.slug_list ?? [];
+    setMassSlug(slugs[0]?.slug ?? '');
   }, [activeShippingParams]);
 
   const currentMassAddress = useMemo(() => {
@@ -924,15 +937,17 @@ export default function ShipOrderModal({
     }
 
     if (selectedMethod === 'pickup') {
-      if (pickupAddresses.length === 0) {
+      if (pickupAddresses.length === 0 && needsPickupAddressId) {
         setSubmitError(`Alamat penjemputan (Pick-up) belum tersedia di akun ${platformName}. Gunakan Antar ke Counter jika tersedia.`);
         return;
       }
-      if (selectedAddressId === null || !selectedAddress) {
+      if (pickupAddresses.length > 0 && (selectedAddressId === null || !selectedAddress)) {
         setSubmitError('Silakan pilih alamat penjemputan kurir terlebih dahulu.');
         return;
       }
-      payload.address_id = selectedAddressId;
+      if (selectedAddressId !== null) {
+        payload.address_id = selectedAddressId;
+      }
 
       if (pickupTimeSlots.length > 0 && !selectedPickupTimeId) {
         setSubmitError('Silakan pilih slot waktu penjemputan kurir.');
@@ -941,7 +956,13 @@ export default function ShipOrderModal({
       if (selectedPickupTimeId) {
         payload.pickup_time_id = selectedPickupTimeId;
       }
-      if (needsPickupTrackingNo && trackingNumber.trim()) {
+      if (needsPickupTrackingNo) {
+        if (!trackingNumber.trim()) {
+          setSubmitError('Nomor resi wajib diisi untuk metode penjemputan kurir ini.');
+          return;
+        }
+        payload.tracking_number = trackingNumber.trim();
+      } else if (trackingNumber.trim()) {
         payload.tracking_number = trackingNumber.trim();
       }
     } else if (selectedMethod === 'dropoff') {
@@ -1136,6 +1157,7 @@ export default function ShipOrderModal({
         if (massPickupTimeId) payload.pickup_time_id = massPickupTimeId;
       } else if (method === 'dropoff') {
         if (massBranchId !== null) payload.branch_id = massBranchId;
+        if (massSlug.trim()) payload.slug = massSlug.trim();
         if (massSenderName.trim()) payload.sender_real_name = massSenderName.trim();
       }
 
@@ -1586,6 +1608,10 @@ export default function ShipOrderModal({
                               .join(', ')}
                           </p>
                         </div>
+                      ) : !needsPickupAddressId ? (
+                        <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-600">
+                          Kurir akan menjemput menggunakan alamat penjemputan utama yang terdaftar pada akun {platformName}.
+                        </div>
                       ) : (
                         <p className="text-xs text-rose-600">Alamat penjemputan belum diatur pada toko ini.</p>
                       )}
@@ -1622,6 +1648,21 @@ export default function ShipOrderModal({
                         </select>
                       </div>
                     )}
+
+                    {needsPickupTrackingNo && (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Nomor Resi (Wajib)
+                        </label>
+                        <input
+                          type="text"
+                          value={trackingNumber}
+                          onChange={(e) => setTrackingNumber(e.target.value)}
+                          placeholder="Masukkan nomor resi kurir"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#EE4D2D] focus:ring-1 focus:ring-[#EE4D2D]"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1644,9 +1685,52 @@ export default function ShipOrderModal({
                           ))}
                         </select>
                       </div>
+                    ) : dropoffInfoNeeded.includes('branch_id') ? (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          ID Cabang / Gerai Drop-off (Wajib)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={manualBranchId}
+                          onChange={(e) => setManualBranchId(e.target.value)}
+                          placeholder="Contoh: 12345"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#EE4D2D] focus:ring-1 focus:ring-[#EE4D2D]"
+                        />
+                      </div>
                     ) : (
                       <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-600">
                         Anda dapat menyerahkan paket ke counter atau gerai {order.shipping_carrier || 'kurir'} terdekat dari lokasi Anda.
+                      </div>
+                    )}
+
+                    {needsSlug && (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Layanan / Slug Drop-off {dropoffInfoNeeded.includes('slug') ? '(Wajib)' : ''}
+                        </label>
+                        {dropoffSlugs.length > 0 ? (
+                          <select
+                            value={selectedSlug}
+                            onChange={(e) => setSelectedSlug(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#EE4D2D] focus:ring-1 focus:ring-[#EE4D2D]"
+                          >
+                            {dropoffSlugs.map((s) => (
+                              <option key={s.slug} value={s.slug}>
+                                {s.slug_name ? `${s.slug_name} (${s.slug})` : s.slug}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={selectedSlug}
+                            onChange={(e) => setSelectedSlug(e.target.value)}
+                            placeholder="Masukkan kode slug drop-off"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#EE4D2D] focus:ring-1 focus:ring-[#EE4D2D]"
+                          />
+                        )}
                       </div>
                     )}
 
@@ -1664,6 +1748,38 @@ export default function ShipOrderModal({
                         />
                       </div>
                     )}
+
+                    {needsDropoffTrackingNo && (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Nomor Resi (Wajib)
+                        </label>
+                        <input
+                          type="text"
+                          value={trackingNumber}
+                          onChange={(e) => setTrackingNumber(e.target.value)}
+                          placeholder="Masukkan nomor resi kurir"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#EE4D2D] focus:ring-1 focus:ring-[#EE4D2D]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {selectedMethod === 'non_integrated' && (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Nomor Resi Pengiriman {needsNonIntegratedTrackingNo ? '(Wajib)' : '(Opsional)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={trackingNumber}
+                        onChange={(e) => setTrackingNumber(e.target.value)}
+                        placeholder="Masukkan nomor resi kurir non-integrated"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#EE4D2D] focus:ring-1 focus:ring-[#EE4D2D]"
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -2312,6 +2428,25 @@ export default function ShipOrderModal({
                                 )}
                               </div>
                             </div>
+
+                            {(activeShippingParams?.dropoff?.slug_list?.length ?? 0) > 0 && (
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                  Layanan / Slug Drop-off
+                                </label>
+                                <select
+                                  value={massSlug}
+                                  onChange={(e) => setMassSlug(e.target.value)}
+                                  className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#EE4D2D] focus:ring-1 focus:ring-[#EE4D2D]"
+                                >
+                                  {(activeShippingParams?.dropoff?.slug_list ?? []).map((s) => (
+                                    <option key={s.slug} value={s.slug}>
+                                      {s.slug_name ? `${s.slug_name} (${s.slug})` : s.slug}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
 
                             {massDropoffNeedsSenderRealName && (
                               <div className="space-y-1">

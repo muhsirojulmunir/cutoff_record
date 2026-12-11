@@ -20,6 +20,7 @@ import {
   getCsrfToken,
   getOrderStatusMeta,
   isInstantCarrier,
+  isKilatCarrier,
   isShippableOrderStatus,
   isWaybillBlockedStatus,
   normalizeOrderStatus,
@@ -2774,7 +2775,8 @@ export default function ShopeeOrdersPage({
               const isShipped = normalizedStatus === 'SHIPPED';
               const isInCancel = normalizedStatus === 'IN_CANCEL';
               const isPrintingThis = printingTarget === order.order_sn;
-              const isInstant = isInstantCarrier(order.shipping_carrier);
+              const isInstant = isInstantCarrier(order.shipping_carrier, order.checkout_shipping_carrier);
+              const isKilat = isKilatCarrier(order.shipping_carrier, order.checkout_shipping_carrier);
               const deadline = getDeadlineState(
                 order.ship_by_date,
                 order.order_created_at,
@@ -3019,12 +3021,25 @@ export default function ShopeeOrdersPage({
                         <span className="text-xs font-bold text-slate-900">
                           {order.shipping_carrier || 'Kurir belum ditentukan'}
                         </span>
-                        {isInstantCarrier(order.shipping_carrier) && (
+                        {isInstant && (
                           <span className="rounded border border-orange-200 bg-orange-50 px-1.5 py-0.5 text-[10px] font-bold text-[#EE4D2D]">
                             INSTAN
                           </span>
                         )}
+                        {!isInstant && isKilat && (
+                          <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">
+                            KILAT
+                          </span>
+                        )}
                       </div>
+                      {order.checkout_shipping_carrier &&
+                        order.checkout_shipping_carrier.trim() !== '' &&
+                        order.checkout_shipping_carrier.trim().toLowerCase() !==
+                          (order.shipping_carrier || '').trim().toLowerCase() && (
+                          <p className="text-[11px] font-medium text-slate-500">
+                            Opsi Checkout: <span className="text-slate-700">{order.checkout_shipping_carrier}</span>
+                          </p>
+                        )}
 
                       <div className="space-y-0.5">
                         <span className="text-[11px] text-slate-400">No. Resi</span>

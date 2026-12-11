@@ -88,6 +88,7 @@ export interface ShopeeOrderRecord {
   order_status: ShopeeOrderStatus;
   logistics_status: string | null;
   shipping_carrier: string | null;
+  checkout_shipping_carrier?: string | null;
   tracking_number: string | null;
   fulfillment_method: ShopeeFulfillmentMethod | null;
   buyer_user_id: number | null;
@@ -277,6 +278,10 @@ export interface ShopeeShippingParameterResponse {
   dropoff: {
     branch_list: ShopeeDropoffBranch[];
     slug_list?: ShopeeDropoffSlug[];
+    [key: string]: unknown;
+  };
+  non_integrated?: {
+    tracking_no_required?: boolean;
     [key: string]: unknown;
   };
 }

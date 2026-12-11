@@ -16,7 +16,7 @@ use RuntimeException;
 
 class ShopeeOrderService
 {
-    public const ORDER_DETAIL_FIELDS = 'buyer_user_id,buyer_username,recipient_address,item_list,package_list,shipping_carrier,total_amount,cancel_by,cancel_reason,buyer_cancel_reason,payment_info,payment_method,ship_by_date,message_to_seller,note,estimated_shipping_fee,cod';
+    public const ORDER_DETAIL_FIELDS = 'buyer_user_id,buyer_username,recipient_address,item_list,package_list,shipping_carrier,checkout_shipping_carrier,total_amount,cancel_by,cancel_reason,buyer_cancel_reason,payment_info,payment_method,ship_by_date,message_to_seller,note,estimated_shipping_fee,cod';
 
     public const WAYBILL_DOCUMENT_TYPE = 'THERMAL_AIR_WAYBILL';
 
@@ -509,7 +509,12 @@ class ShopeeOrderService
             $data = $this->getApi($account, '/api/v2/logistics/get_shipping_parameter', $query);
         } catch (\Throwable $e) {
             $msg = strtolower($e->getMessage());
-            $isPkgErr = str_contains($msg, 'package_number') || str_contains($msg, 'pacakge') || str_contains($msg, 'package number') || str_contains($msg, 'split') || str_contains($msg, 'unsplit');
+            $isPkgErr = str_contains($msg, 'package_number')
+                || str_contains($msg, 'pacakge')
+                || str_contains($msg, 'package number')
+                || str_contains($msg, 'split')
+                || str_contains($msg, 'unsplit')
+                || str_contains($msg, 'error_param');
             if (isset($query['package_number']) && $isPkgErr) {
                 unset($query['package_number']);
                 $data = $this->getApi($account, '/api/v2/logistics/get_shipping_parameter', $query);
@@ -520,16 +525,20 @@ class ShopeeOrderService
         }
         $resp = is_array($data['response'] ?? null) ? $data['response'] : [];
         $infoNeeded = is_array($resp['info_needed'] ?? null) ? $resp['info_needed'] : [];
+        $pickupNode = is_array($resp['pickup'] ?? null) ? $resp['pickup'] : ['address_list' => []];
+        $dropoffNode = is_array($resp['dropoff'] ?? null) ? $resp['dropoff'] : ['branch_list' => []];
+        $nonIntegratedNode = is_array($resp['non_integrated'] ?? null) ? $resp['non_integrated'] : [];
 
         return [
             'order_sn'                 => $orderSn,
             'package_number'           => $resolvedPackageNumber,
             'info_needed'              => $infoNeeded,
-            'pickup_supported'         => isset($infoNeeded['pickup']),
-            'dropoff_supported'        => isset($infoNeeded['dropoff']),
-            'non_integrated_supported' => isset($infoNeeded['non_integrated']),
-            'pickup'                   => $resp['pickup'] ?? ['address_list' => []],
-            'dropoff'                  => $resp['dropoff'] ?? ['branch_list' => []],
+            'pickup_supported'         => array_key_exists('pickup', $infoNeeded) || ! empty($pickupNode['address_list']),
+            'dropoff_supported'        => array_key_exists('dropoff', $infoNeeded) || ! empty($dropoffNode['branch_list']) || ! empty($dropoffNode['slug_list']),
+            'non_integrated_supported' => array_key_exists('non_integrated', $infoNeeded) || array_key_exists('non_integrated', $resp),
+            'pickup'                   => $pickupNode,
+            'dropoff'                  => $dropoffNode,
+            'non_integrated'           => $nonIntegratedNode,
         ];
     }
 
@@ -1853,8 +1862,20 @@ class ShopeeOrderService
         };
 
         if ($chosenMethod === 'pickup') {
+            $pickupInfoNeeded = array_map(
+                static fn ($v): string => strtolower(trim((string) $v)),
+                (array) ($params['info_needed']['pickup'] ?? [])
+            );
+
             if (empty($addressList)) {
-                throw new RuntimeException('Alamat penjemputan (pickup) belum diatur pada akun Seller Centre Shopee.');
+                if (in_array('address_id', $pickupInfoNeeded, true)) {
+                    throw new RuntimeException('Alamat penjemputan (pickup) belum diatur pada akun Seller Centre Shopee.');
+                }
+
+                return $this->filterNonEmpty([
+                    'method'          => 'pickup',
+                    'tracking_number' => $sharedOptions['tracking_number'] ?? null,
+                ]);
             }
 
             $selectedAddress = $this->pickDefaultAddress($addressList, $sharedOptions['address_id'] ?? null);
@@ -1883,15 +1904,26 @@ class ShopeeOrderService
 
         if ($chosenMethod === 'dropoff') {
             $branchId = $sharedOptions['branch_id'] ?? null;
-            $dropoffInfoNeeded = (array) ($params['info_needed']['dropoff'] ?? []);
+            $dropoffInfoNeeded = array_map(
+                static fn ($v): string => strtolower(trim((string) $v)),
+                (array) ($params['info_needed']['dropoff'] ?? [])
+            );
             if ($branchId === null && in_array('branch_id', $dropoffInfoNeeded, true) && ! empty($branchList)) {
                 $branchId = $branchList[0]['branch_id'] ?? null;
+            }
+
+            $slugList = is_array($params['dropoff']['slug_list'] ?? null) ? $params['dropoff']['slug_list'] : [];
+            $slug = isset($sharedOptions['slug']) ? trim((string) $sharedOptions['slug']) : null;
+            if (($slug === null || $slug === '') && (in_array('slug', $dropoffInfoNeeded, true) || ! empty($slugList)) && ! empty($slugList)) {
+                $slug = trim((string) ($slugList[0]['slug'] ?? '')) ?: null;
             }
 
             return $this->filterNonEmpty([
                 'method'           => 'dropoff',
                 'branch_id'        => $branchId,
                 'sender_real_name' => $sharedOptions['sender_real_name'] ?? null,
+                'slug'             => $slug,
+                'tracking_number'  => $sharedOptions['tracking_number'] ?? null,
             ]);
         }
 
@@ -2235,15 +2267,19 @@ class ShopeeOrderService
     private function resolvePackageNumber(ShopeeAccount $account, string $orderSn, ?string $packageNumber): ?string
     {
         $trimmed = $packageNumber !== null ? trim($packageNumber) : '';
-        if ($trimmed !== '') {
-            return $trimmed;
-        }
-
         $existing = ShopeeOrder::where('shopee_account_id', $account->id)
             ->where('order_sn', $orderSn)
             ->first(['package_number', 'package_list_json']);
 
         $pkgList = is_array($existing?->package_list_json) ? $existing->package_list_json : [];
+        if ($existing !== null && count($pkgList) <= 1) {
+            return null;
+        }
+
+        if ($trimmed !== '') {
+            return $trimmed;
+        }
+
         if (count($pkgList) <= 1) {
             return null;
         }

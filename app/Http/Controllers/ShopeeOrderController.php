@@ -609,12 +609,14 @@ class ShopeeOrderController extends Controller
                 'pickup_time_id'                  => ['nullable', 'string', 'max:120'],
                 'branch_id'                       => ['nullable', 'integer'],
                 'sender_real_name'                => ['nullable', 'string', 'max:120'],
+                'slug'                            => ['nullable', 'string', 'max:120'],
                 'tracking_number'                 => ['nullable', 'string', 'max:100'],
                 'shared_options'                  => ['nullable', 'array'],
                 'shared_options.address_id'       => ['nullable', 'integer'],
                 'shared_options.pickup_time_id'   => ['nullable', 'string', 'max:120'],
                 'shared_options.branch_id'        => ['nullable', 'integer'],
                 'shared_options.sender_real_name' => ['nullable', 'string', 'max:120'],
+                'shared_options.slug'             => ['nullable', 'string', 'max:120'],
                 'shared_options.tracking_number'  => ['nullable', 'string', 'max:100'],
             ]);
 
@@ -625,7 +627,7 @@ class ShopeeOrderController extends Controller
 
             $preferredMethod = (string) ($validated['preferred_method'] ?? $validated['method'] ?? 'auto');
             $sharedOptions = is_array($validated['shared_options'] ?? null) ? $validated['shared_options'] : [];
-            foreach (['address_id', 'pickup_time_id', 'branch_id', 'sender_real_name', 'tracking_number'] as $optKey) {
+            foreach (['address_id', 'pickup_time_id', 'branch_id', 'sender_real_name', 'slug', 'tracking_number'] as $optKey) {
                 if (array_key_exists($optKey, $validated) && $validated[$optKey] !== null && $validated[$optKey] !== '') {
                     $sharedOptions[$optKey] = $validated[$optKey];
                 }
@@ -923,7 +925,7 @@ class ShopeeOrderController extends Controller
     {
         if (! app()->runningUnitTests()) {
             try {
-                $cached = Cache::store('file')->get('shopee_orders_light_cols_v1');
+                $cached = Cache::store('file')->get('shopee_orders_light_cols_v2');
                 if (is_array($cached) && ! empty($cached)) {
                     return $cached;
                 }
@@ -937,7 +939,7 @@ class ShopeeOrderController extends Controller
             if (! empty($cols)) {
                 if (! app()->runningUnitTests()) {
                     try {
-                        Cache::store('file')->put('shopee_orders_light_cols_v1', $cols, 3600);
+                        Cache::store('file')->put('shopee_orders_light_cols_v2', $cols, 3600);
                     } catch (\Throwable) {
                         // Abaikan gagal tulis file cache
                     }

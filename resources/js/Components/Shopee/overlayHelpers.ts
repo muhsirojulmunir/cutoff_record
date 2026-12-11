@@ -102,9 +102,25 @@ export function isShippableOrderStatus(status: ShopeeOrderStatus | null | undefi
   return SHIPPABLE_STATUSES.has(normalizeOrderStatus(status));
 }
 
-export function isInstantCarrier(carrier: string | null | undefined): boolean {
-  if (!carrier) return false;
-  return /instan|instant|same\s*day|sameday|gosend|grab/i.test(carrier);
+export function isInstantCarrier(
+  carrier: string | null | undefined,
+  checkoutCarrier?: string | null | undefined
+): boolean {
+  const combined = [carrier, checkoutCarrier].filter(Boolean).join(' ').trim();
+  if (!combined) return false;
+  return /instan|instant|same\s*day|sameday|gosend|grab/i.test(combined);
+}
+
+export function isKilatCarrier(
+  carrier: string | null | undefined,
+  checkoutCarrier?: string | null | undefined
+): boolean {
+  if (isInstantCarrier(carrier, checkoutCarrier)) return false;
+  const combined = [carrier, checkoutCarrier].filter(Boolean).join(' ').trim();
+  if (!combined) return false;
+  return /kilat|next[\s_]*day|besok|sicepat\s*best|jne\s*yes|j&t\s*super|jnt\s*super|pos\s*express|tiki\s*ons|paxel|prioritas|express\s*delivery|fast\s*shipping/i.test(
+    combined
+  );
 }
 
 export function isWaybillBlockedStatus(
