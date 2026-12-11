@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Schema;
 
 class ShopeeOrderRecorder
 {
-    private const SCHEMA_CACHE_KEY = 'shopee_orders_schema_exists_v2';
+    private const SCHEMA_CACHE_KEY = 'shopee_orders_schema_exists_v3';
 
     private bool $schemaEnsured = false;
 
@@ -50,16 +50,40 @@ class ShopeeOrderRecorder
         try {
             if (! Schema::hasTable('shopee_orders')) {
                 Schema::create('shopee_orders', ShopeeOrder::buildSchemaCallback());
-            } elseif (! Schema::hasColumn('shopee_orders', 'checkout_shipping_carrier')) {
-                Schema::table('shopee_orders', function ($table): void {
-                    $table->string('checkout_shipping_carrier', 120)->nullable()->index()->after('shipping_carrier');
-                });
-                ShopeeOrder::resetSchemaFlags();
-                try {
-                    Cache::store('file')->forget('shopee_orders_light_cols_v1');
-                    Cache::store('file')->forget('shopee_orders_light_cols_v2');
-                } catch (\Throwable) {
-                    // Abaikan error cache file
+            } else {
+                $hasCheckoutCol = Schema::hasColumn('shopee_orders', 'checkout_shipping_carrier');
+                $hasRecordTypeCol = Schema::hasColumn('shopee_orders', 'record_type');
+                $hasBookingSnCol = Schema::hasColumn('shopee_orders', 'booking_sn');
+                $hasMatchedOrderSnCol = Schema::hasColumn('shopee_orders', 'matched_order_sn');
+
+                if (! $hasCheckoutCol || ! $hasRecordTypeCol || ! $hasBookingSnCol || ! $hasMatchedOrderSnCol) {
+                    Schema::table('shopee_orders', function ($table) use (
+                        $hasCheckoutCol,
+                        $hasRecordTypeCol,
+                        $hasBookingSnCol,
+                        $hasMatchedOrderSnCol
+                    ): void {
+                        if (! $hasCheckoutCol) {
+                            $table->string('checkout_shipping_carrier', 120)->nullable()->index()->after('shipping_carrier');
+                        }
+                        if (! $hasRecordTypeCol) {
+                            $table->string('record_type', 20)->default('order')->index()->after('shopee_account_id');
+                        }
+                        if (! $hasBookingSnCol) {
+                            $table->string('booking_sn', 64)->nullable()->index()->after('order_sn');
+                        }
+                        if (! $hasMatchedOrderSnCol) {
+                            $table->string('matched_order_sn', 64)->nullable()->index()->after('booking_sn');
+                        }
+                    });
+                    ShopeeOrder::resetSchemaFlags();
+                    try {
+                        Cache::store('file')->forget('shopee_orders_light_cols_v1');
+                        Cache::store('file')->forget('shopee_orders_light_cols_v2');
+                        Cache::store('file')->forget('shopee_orders_light_cols_v3');
+                    } catch (\Throwable) {
+                        // Abaikan error cache file
+                    }
                 }
             }
             if (Schema::hasTable('shopee_orders')) {
@@ -130,7 +154,15 @@ class ShopeeOrderRecorder
                 $packageNumber = trim((string) ($firstPackage['package_number'] ?? $order['package_number'] ?? ''));
                 $packageNumber = $packageNumber !== '' ? $packageNumber : $existing?->package_number;
 
-                $orderStatus = strtoupper(trim((string) ($order['order_status'] ?? 'READY_TO_SHIP')));
+                $isBooking = ! empty($order['_is_booking']) || ($order['record_type'] ?? '') === 'booking' || ! empty($order['booking_sn']);
+                $recordType = $isBooking ? 'booking' : ($existing?->record_type ?? 'order');
+                $bookingSn = $isBooking
+                    ? trim((string) ($order['booking_sn'] ?? $orderSn))
+                    : $existing?->booking_sn;
+                $matchedOrderSn = trim((string) ($order['_matched_order_sn'] ?? ($isBooking ? ($order['matched_order_sn'] ?? '') : '')));
+                $matchedOrderSn = $matchedOrderSn !== '' ? $matchedOrderSn : $existing?->matched_order_sn;
+
+                $orderStatus = strtoupper(trim((string) ($order['order_status'] ?? $order['booking_status'] ?? 'READY_TO_SHIP')));
                 if ($orderStatus === '') {
                     $orderStatus = $existing?->order_status ?? 'READY_TO_SHIP';
                 }
@@ -194,7 +226,10 @@ class ShopeeOrderRecorder
                     : $existing?->recipient_data;
 
                 $attributes = [
-                    'package_number'         => $packageNumber,
+                    'record_type'               => $recordType,
+                    'booking_sn'                => $bookingSn,
+                    'matched_order_sn'          => $matchedOrderSn,
+                    'package_number'            => $packageNumber,
                     'order_status'              => $orderStatus,
                     'logistics_status'          => $logisticsStatus,
                     'shipping_carrier'          => $shippingCarrier,
@@ -223,6 +258,8 @@ class ShopeeOrderRecorder
                 ];
 
                 $hasMeaningfulChange = $existing === null
+                    || (string) ($existing->record_type ?? 'order') !== (string) $recordType
+                    || (string) ($existing->matched_order_sn ?? '') !== (string) ($matchedOrderSn ?? '')
                     || $existing->order_status !== $orderStatus
                     || (string) ($existing->logistics_status ?? '') !== (string) ($logisticsStatus ?? '')
                     || (string) ($existing->tracking_number ?? '') !== (string) ($trackingNumber ?? '')
@@ -325,9 +362,9 @@ class ShopeeOrderRecorder
                 'model_name'               => ! empty($it['model_name']) ? trim((string) $it['model_name']) : null,
                 'model_sku'                => $modelSku,
                 'sku'                      => $modelSku ?? $itemSku,
-                'model_quantity_purchased' => max(1, (int) ($it['model_quantity_purchased'] ?? $it['quantity_purchased'] ?? $it['model_quantity'] ?? 1)),
-                'model_original_price'     => (float) ($it['model_original_price'] ?? $it['original_price'] ?? 0),
-                'model_discounted_price'   => (float) ($it['model_discounted_price'] ?? $it['discounted_price'] ?? 0),
+                'model_quantity_purchased' => max(1, (int) ($it['model_quantity_purchased'] ?? $it['quantity_purchased'] ?? $it['model_quantity'] ?? $it['quantity'] ?? 1)),
+                'model_original_price'     => (float) ($it['model_original_price'] ?? $it['original_price'] ?? $it['price'] ?? 0),
+                'model_discounted_price'   => (float) ($it['model_discounted_price'] ?? $it['discounted_price'] ?? $it['price'] ?? 0),
                 'image_url'                => ! empty($imageUrl) ? (string) $imageUrl : null,
             ];
         }

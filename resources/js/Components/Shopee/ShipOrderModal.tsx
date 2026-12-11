@@ -224,6 +224,11 @@ function pickInitialMethod(params: ShopeeShippingParameterResponse): ShopeeFulfi
 
 function pickDefaultAddress(addresses: ShopeePickupAddress[]): ShopeePickupAddress | null {
   if (addresses.length === 0) return null;
+  const recommended = addresses.find((a) => {
+    const flags = Array.isArray(a.address_flag) ? a.address_flag : [];
+    return flags.includes('recommended') || Boolean(a.recommended);
+  });
+  if (recommended) return recommended;
   const preferred = addresses.find((a) => {
     const flags = Array.isArray(a.address_flag) ? a.address_flag : [];
     return flags.includes('default_address') || Boolean(a.default) || Boolean(a.is_default);
@@ -584,9 +589,10 @@ export default function ShipOrderModal({
   const courierGroups = useMemo(() => {
     const groups: Record<string, ShopeeOrderRecord[]> = {};
     for (const o of eligibleMassOrders) {
-      const carrier = (o.shipping_carrier || 'Lainnya').trim();
-      if (!groups[carrier]) groups[carrier] = [];
-      groups[carrier].push(o);
+      const baseCarrier = (o.shipping_carrier || 'Lainnya').trim();
+      const groupKey = o.record_type === 'booking' ? `${baseCarrier} [Reservasi Kilat]` : baseCarrier;
+      if (!groups[groupKey]) groups[groupKey] = [];
+      groups[groupKey].push(o);
     }
     return groups;
   }, [eligibleMassOrders]);

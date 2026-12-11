@@ -78,13 +78,16 @@ class ShopeeOrderService
 
         try {
             $orderSns = $this->collectOrderSnsInWindow($account, $timeFrom, $timeTo, $orderStatus, $includeUpdateWindow);
+            $bookingSns = $this->syncService->collectBookingSnsSafe($account, $timeFrom, $timeTo, $includeUpdateWindow);
 
             return $this->syncOrderSnListPipeline(
                 $account,
                 $orderSns,
                 $syncCutOff,
                 true,
-                'Tidak ada pesanan Shopee pada rentang waktu tersebut.'
+                'Tidak ada pesanan Shopee pada rentang waktu tersebut.',
+                false,
+                $bookingSns
             );
         } catch (\Throwable $e) {
             $account->update([
@@ -157,34 +160,50 @@ class ShopeeOrderService
                 $nowTs = time();
                 $timeFrom = $nowTs - $lookbackSeconds;
                 $orderSns = $this->collectOrderSnsInWindow($freshAccount, $timeFrom, $nowTs, null, true);
+                $bookingSnsRaw = $this->syncService->collectBookingSnsSafe($freshAccount, $timeFrom, $nowTs, true);
 
-                // Prioritaskan pesanan terbaru dari jendela 30 menit, lalu rotasi maksimal 15 pesanan aktif lama
-                // dan batasi 1 batch (50 pesanan) per tick 30s agar bebas timeout HTTP 503 di hosting.
+                // Prioritaskan pesanan & reservasi terbaru dari jendela 30 menit, lalu rotasi maksimal 15 item aktif lama
+                // dan batasi total 1 batch (50) per tick 30s agar bebas timeout HTTP 503 di hosting.
                 $allOrderSns = [];
+                $allBookingSns = [];
+                foreach ($bookingSnsRaw as $bSn) {
+                    $bStr = trim((string) $bSn);
+                    if ($bStr !== '' && count($allBookingSns) < 20) {
+                        $allBookingSns[$bStr] = true;
+                    }
+                }
                 foreach ($orderSns as $sn) {
                     $snStr = trim((string) $sn);
                     if ($snStr !== '') {
                         $allOrderSns[$snStr] = true;
-                        if (count($allOrderSns) >= self::MAX_BATCH_SIZE) {
+                        if ((count($allOrderSns) + count($allBookingSns)) >= self::MAX_BATCH_SIZE) {
                             break;
                         }
                     }
                 }
 
-                $remainingSlots = max(0, min(15, self::MAX_BATCH_SIZE - count($allOrderSns)));
+                $remainingSlots = max(0, min(15, self::MAX_BATCH_SIZE - count($allOrderSns) - count($allBookingSns)));
                 if ($remainingSlots > 0 && Schema::hasTable('shopee_orders')) {
+                    $hasRecordTypeCol = Schema::hasColumn('shopee_orders', 'record_type');
                     $activeQuery = ShopeeOrder::where('shopee_account_id', $freshAccount->id)
                         ->whereIn('order_status', ['UNPAID', 'READY_TO_SHIP', 'RETRY_SHIP', 'PROCESSED', 'IN_CANCEL'])
                         ->orderByRaw('CASE WHEN last_synced_at IS NULL THEN 0 ELSE 1 END ASC, last_synced_at ASC');
 
-                    if (! empty($orderSns) && count($orderSns) <= 500) {
-                        $activeQuery->whereNotIn('order_sn', $orderSns);
+                    $excludeSns = array_merge($orderSns, $bookingSnsRaw);
+                    if (! empty($excludeSns) && count($excludeSns) <= 500) {
+                        $activeQuery->whereNotIn('order_sn', $excludeSns);
                     }
 
-                    $activeLocalSns = $activeQuery->limit($remainingSlots)->pluck('order_sn');
-                    foreach ($activeLocalSns as $activeSn) {
-                        $snStr = trim((string) $activeSn);
-                        if ($snStr !== '') {
+                    $selectCols = $hasRecordTypeCol ? ['order_sn', 'record_type'] : ['order_sn'];
+                    $activeRows = $activeQuery->limit($remainingSlots)->get($selectCols);
+                    foreach ($activeRows as $activeRow) {
+                        $snStr = trim((string) $activeRow->order_sn);
+                        if ($snStr === '') {
+                            continue;
+                        }
+                        if ($hasRecordTypeCol && $activeRow->record_type === 'booking') {
+                            $allBookingSns[$snStr] = true;
+                        } else {
                             $allOrderSns[$snStr] = true;
                         }
                     }
@@ -196,7 +215,8 @@ class ShopeeOrderService
                     true,
                     true,
                     'Tidak ada pesanan baru atau pembaruan status saat ini.',
-                    true
+                    true,
+                    array_keys($allBookingSns)
                 );
 
                 return array_merge([
@@ -254,6 +274,50 @@ class ShopeeOrderService
     }
 
     /**
+     * Refresh daftar booking_sn (Advance Fulfilment / Pengiriman Kilat) secara read-only untuk webhook push Shopee.
+     *
+     * @param  array<int, string>  $bookingSns
+     * @return array{synced_orders: int, changed_orders: int, cutoff_created: int, cutoff_updated: int}
+     */
+    public function refreshBookingBySnList(ShopeeAccount $account, array $bookingSns, bool $syncCutOff = true): array
+    {
+        $normalizedSns = array_values(array_unique(array_filter(
+            array_map(static fn ($sn): string => trim((string) $sn), $bookingSns),
+            static fn (string $sn): bool => $sn !== ''
+        )));
+        $normalizedSns = array_slice($normalizedSns, 0, self::MAX_BATCH_SIZE);
+
+        if (empty($normalizedSns)) {
+            return [
+                'synced_orders'  => 0,
+                'changed_orders' => 0,
+                'cutoff_created' => 0,
+                'cutoff_updated' => 0,
+            ];
+        }
+
+        $this->ensureSchema();
+        $account = $this->ensureConnectedAccount($account);
+
+        $result = $this->syncOrderSnListPipeline(
+            $account,
+            [],
+            $syncCutOff,
+            false,
+            'Tidak ada reservasi kilat yang perlu diperbarui.',
+            false,
+            $normalizedSns
+        );
+
+        return [
+            'synced_orders'  => $result['synced_orders'],
+            'changed_orders' => $result['changed_orders'],
+            'cutoff_created' => $result['cutoff_created'],
+            'cutoff_updated' => $result['cutoff_updated'],
+        ];
+    }
+
+    /**
      * Refresh detail 1 pesanan langsung dari Shopee API v2 dan sinkronkan ke cut_off_orders.
      */
     public function refreshSingleOrder(ShopeeAccount $account, string $orderSn): ShopeeOrder
@@ -261,7 +325,24 @@ class ShopeeOrderService
         $this->ensureSchema();
         $account = $this->ensureConnectedAccount($account);
 
-        $detailedOrders = $this->syncService->fetchOrderDetailRaw($account, [$orderSn], self::ORDER_DETAIL_FIELDS);
+        $localExisting = ShopeeOrder::where('shopee_account_id', $account->id)
+            ->where('order_sn', $orderSn)
+            ->first();
+
+        $detailedOrders = [];
+        if ($localExisting && $localExisting->isBooking()) {
+            $detailedOrders = $this->syncService->fetchNormalizedBookingsSafe($account, [$orderSn]);
+        } else {
+            try {
+                $detailedOrders = $this->syncService->fetchOrderDetailRaw($account, [$orderSn], self::ORDER_DETAIL_FIELDS);
+            } catch (\Throwable) {
+                $detailedOrders = [];
+            }
+            if (empty($detailedOrders)) {
+                $detailedOrders = $this->syncService->fetchNormalizedBookingsSafe($account, [$orderSn]);
+            }
+        }
+
         if (empty($detailedOrders)) {
             throw new RuntimeException("Pesanan {$orderSn} tidak ditemukan di Shopee.");
         }
@@ -272,48 +353,58 @@ class ShopeeOrderService
             ->where('order_sn', $orderSn)
             ->firstOrFail();
 
-        $this->syncService->syncOrderStatusToCutOff(
-            $order->order_sn,
-            $order->order_status,
-            $order->shipping_carrier,
-            is_array($order->package_list_json) ? $order->package_list_json : null,
-            $order->cancel_by,
-            $order->cancel_reason
-        );
+        if ($order->isBooking()) {
+            $this->syncService->ingestDetailedOrdersToCutOff($account, $detailedOrders, [], false, false);
+        } else {
+            $this->syncService->syncOrderStatusToCutOff(
+                $order->order_sn,
+                $order->order_status,
+                $order->shipping_carrier,
+                is_array($order->package_list_json) ? $order->package_list_json : null,
+                $order->cancel_by,
+                $order->cancel_reason
+            );
 
-        // Jika pesanan baru saja berubah dari Perlu Dikirim -> Diproses (misal via Atur Pengiriman),
-        // masukkan langsung ke Pesanan Cut Off apabila belum ada record aktif beserta escrow agar Est. Bersih langsung akurat.
-        if (
-            ! CutOffOrder::isExcludedStatus(null, $order->order_status)
-            && ! CutOffOrder::where('channel', 'SH')->where('order_number', $orderSn)->exists()
-        ) {
-            $this->syncService->ingestDetailedOrdersToCutOff($account, $detailedOrders, [], true, false);
+            if (
+                ! CutOffOrder::isExcludedStatus(null, $order->order_status)
+                && ! CutOffOrder::where('channel', 'SH')->where('order_number', $orderSn)->exists()
+            ) {
+                $this->syncService->ingestDetailedOrdersToCutOff($account, $detailedOrders, [], true, false);
+            }
         }
 
         return $order;
     }
 
     /**
-     * Ambil nomor resi dari Shopee API v2 untuk 1 pesanan dan simpan ke shopee_orders.
+     * Ambil nomor resi dari Shopee API v2 untuk 1 pesanan (reguler maupun reservasi kilat) dan simpan ke shopee_orders.
      */
     public function fetchTrackingNumber(ShopeeAccount $account, string $orderSn, ?string $packageNumber = null): ?string
     {
         $this->ensureSchema();
 
+        $localOrder = ShopeeOrder::where('shopee_account_id', $account->id)
+            ->where('order_sn', $orderSn)
+            ->first(['id', 'order_sn', 'record_type', 'booking_sn', 'package_number', 'package_list_json']);
+
+        $isBooking = $localOrder !== null && $localOrder->isBooking();
         $resolvedPackageNumber = $this->resolvePackageNumber($account, $orderSn, $packageNumber);
+        $endpoint = $isBooking
+            ? '/api/v2/logistics/get_booking_tracking_number'
+            : '/api/v2/logistics/get_tracking_number';
         $query = $this->filterNonEmpty([
-            'order_sn'       => $orderSn,
-            'package_number' => $resolvedPackageNumber,
+            ($isBooking ? 'booking_sn' : 'order_sn') => $orderSn,
+            'package_number'                         => $resolvedPackageNumber,
         ]);
 
         try {
-            $data = $this->getApi($account, '/api/v2/logistics/get_tracking_number', $query);
+            $data = $this->getApi($account, $endpoint, $query);
         } catch (\Throwable $e) {
             $msg = strtolower($e->getMessage());
-            $isPkgErr = str_contains($msg, 'package_number') || str_contains($msg, 'pacakge') || str_contains($msg, 'package number') || str_contains($msg, 'split') || str_contains($msg, 'unsplit');
+            $isPkgErr = str_contains($msg, 'package_number') || str_contains($msg, 'pacakge') || str_contains($msg, 'package number') || str_contains($msg, 'split') || str_contains($msg, 'unsplit') || str_contains($msg, 'error_param');
             if (isset($query['package_number']) && $isPkgErr) {
                 unset($query['package_number']);
-                $data = $this->getApi($account, '/api/v2/logistics/get_tracking_number', $query);
+                $data = $this->getApi($account, $endpoint, $query);
             } else {
                 throw $e;
             }
@@ -354,24 +445,28 @@ class ShopeeOrderService
             ->where('order_sn', $orderSn)
             ->first();
 
+        $isBooking = $localOrder !== null && $localOrder->isBooking();
         $resolvedPackageNumber = $packageNumber ?: $localOrder?->package_number;
         if (! $resolvedPackageNumber) {
             $resolvedPackageNumber = $this->resolvePackageNumber($account, $orderSn, null);
         }
 
+        $trackingEndpoint = $isBooking
+            ? '/api/v2/logistics/get_booking_tracking_info'
+            : '/api/v2/logistics/get_tracking_info';
         $query = $this->filterNonEmpty([
-            'order_sn'       => $orderSn,
-            'package_number' => $resolvedPackageNumber,
+            ($isBooking ? 'booking_sn' : 'order_sn') => $orderSn,
+            'package_number'                         => $resolvedPackageNumber,
         ]);
 
         try {
-            $data = $this->getApi($account, '/api/v2/logistics/get_tracking_info', $query);
+            $data = $this->getApi($account, $trackingEndpoint, $query);
         } catch (\Throwable $e) {
             $msg = strtolower($e->getMessage());
-            $isPkgErr = str_contains($msg, 'package_number') || str_contains($msg, 'pacakge') || str_contains($msg, 'package number') || str_contains($msg, 'split') || str_contains($msg, 'unsplit');
+            $isPkgErr = str_contains($msg, 'package_number') || str_contains($msg, 'pacakge') || str_contains($msg, 'package number') || str_contains($msg, 'split') || str_contains($msg, 'unsplit') || str_contains($msg, 'error_param');
             if (isset($query['package_number']) && $isPkgErr) {
                 unset($query['package_number']);
-                $data = $this->getApi($account, '/api/v2/logistics/get_tracking_info', $query);
+                $data = $this->getApi($account, $trackingEndpoint, $query);
                 $resolvedPackageNumber = null;
             } else {
                 throw $e;
@@ -498,15 +593,23 @@ class ShopeeOrderService
     {
         $this->ensureSchema();
 
+        $localOrder = ShopeeOrder::where('shopee_account_id', $account->id)
+            ->where('order_sn', $orderSn)
+            ->first(['id', 'order_sn', 'record_type', 'booking_sn', 'package_number', 'package_list_json']);
+
+        $isBooking = $localOrder !== null && $localOrder->isBooking();
         $resolvedPackageNumber = $this->resolvePackageNumber($account, $orderSn, $packageNumber);
+        $endpoint = $isBooking
+            ? '/api/v2/logistics/get_booking_shipping_parameter'
+            : '/api/v2/logistics/get_shipping_parameter';
 
         $query = $this->filterNonEmpty([
-            'order_sn'       => $orderSn,
-            'package_number' => $resolvedPackageNumber,
+            ($isBooking ? 'booking_sn' : 'order_sn') => $orderSn,
+            'package_number'                         => $resolvedPackageNumber,
         ]);
 
         try {
-            $data = $this->getApi($account, '/api/v2/logistics/get_shipping_parameter', $query);
+            $data = $this->getApi($account, $endpoint, $query);
         } catch (\Throwable $e) {
             $msg = strtolower($e->getMessage());
             $isPkgErr = str_contains($msg, 'package_number')
@@ -517,7 +620,7 @@ class ShopeeOrderService
                 || str_contains($msg, 'error_param');
             if (isset($query['package_number']) && $isPkgErr) {
                 unset($query['package_number']);
-                $data = $this->getApi($account, '/api/v2/logistics/get_shipping_parameter', $query);
+                $data = $this->getApi($account, $endpoint, $query);
                 $resolvedPackageNumber = null;
             } else {
                 throw $e;
@@ -563,7 +666,7 @@ class ShopeeOrderService
 
         // 1. Pre-flight Check: Jika pesanan secara lokal sudah pernah diproses / dikirim / sudah ada resi
         if ($existingOrder) {
-            $alreadyArranged = in_array($existingOrder->order_status, ['PROCESSED', 'SHIPPED', 'TO_CONFIRM_RECEIVE', 'COMPLETED'], true)
+            $alreadyArranged = in_array($existingOrder->order_status, ['PROCESSED', 'SHIPPED', 'TO_CONFIRM_RECEIVE', 'COMPLETED', 'MATCHED'], true)
                 || (! empty($existingOrder->tracking_number) && ! empty($existingOrder->shipping_arranged_at));
 
             if ($alreadyArranged) {
@@ -643,26 +746,31 @@ class ShopeeOrderService
             }
         }
 
+        $isBooking = $existingOrder !== null && $existingOrder->isBooking();
         $isSplitOrder = count($packageList) > 1;
         $candidatePackageNumber = trim((string) ($shipPayload['package_number'] ?? $existingOrder?->package_number ?? ''));
         // Shopee API v2 ship_order: parameter package_number HANYA boleh dikirim untuk split order.
         $packageNumber = $isSplitOrder ? $candidatePackageNumber : '';
         $method = $this->resolveShipMethod($shipPayload);
 
+        $shipEndpoint = $isBooking
+            ? '/api/v2/logistics/ship_booking'
+            : '/api/v2/logistics/ship_order';
+
         $body = $this->filterNonEmpty([
-            'order_sn'       => $orderSn,
-            'package_number' => $packageNumber,
+            ($isBooking ? 'booking_sn' : 'order_sn') => $orderSn,
+            'package_number'                         => $packageNumber,
         ]);
 
         $body[$method] = $this->buildMethodPayload($method, $shipPayload);
 
-        // 3. Eksekusi API ship_order dengan penanganan transient network retry
+        // 3. Eksekusi API ship_order / ship_booking dengan penanganan transient network retry
         $maxAttempts = 2;
         $lastException = null;
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             try {
-                $this->postApi($account, '/api/v2/logistics/ship_order', $body);
+                $this->postApi($account, $shipEndpoint, $body);
                 $lastException = null;
                 break;
             } catch (\Throwable $e) {
@@ -901,6 +1009,24 @@ class ShopeeOrderService
             );
         }
 
+        $bookingOrders = array_values(array_filter($orders, static fn (ShopeeOrder $o): bool => $o->isBooking()));
+        $regularOrders = array_values(array_filter($orders, static fn (ShopeeOrder $o): bool => ! $o->isBooking()));
+
+        if (! empty($bookingOrders) && ! empty($regularOrders)) {
+            throw new RuntimeException(
+                'Cetak resi massal Pesanan Reguler dan No. Reservasi Pengiriman Kilat tidak dapat digabung dalam satu permintaan Shopee API. Silakan pilih per tipe pesanan.'
+            );
+        }
+
+        $isBookingBatch = ! empty($bookingOrders);
+        $listKey = $isBookingBatch ? 'booking_list' : 'order_list';
+        $resultEndpoint = $isBookingBatch
+            ? '/api/v2/logistics/get_booking_shipping_document_result'
+            : '/api/v2/logistics/get_shipping_document_result';
+        $downloadEndpoint = $isBookingBatch
+            ? '/api/v2/logistics/download_booking_shipping_document'
+            : '/api/v2/logistics/download_shipping_document';
+
         $warnings = [];
         $this->hydrateMissingTrackingNumbersForOrders($account, $orders);
 
@@ -910,7 +1036,7 @@ class ShopeeOrderService
             }
         }
 
-        $createResultList = $this->requestCreateShippingDocuments($account, $orders);
+        $createResultList = $this->requestCreateShippingDocuments($account, $orders, $isBookingBatch);
         $failedSnMessages = $this->extractCreateShippingFailures($createResultList);
 
         // Retry bertahap khusus untuk order yang gagal sementara (mis. SPX Hemat / error_not_ready sesaat setelah ship_order)
@@ -938,7 +1064,7 @@ class ShopeeOrderService
             usleep($delayMicros);
             $this->hydrateMissingTrackingNumbersForOrders($account, $retryOrders, 2);
 
-            $retryResultList = $this->requestCreateShippingDocuments($account, $retryOrders);
+            $retryResultList = $this->requestCreateShippingDocuments($account, $retryOrders, $isBookingBatch);
             $retryFailures = $this->extractCreateShippingFailures($retryResultList);
             foreach ($retryOrders as $retryOrder) {
                 $sn = $retryOrder->order_sn;
@@ -973,9 +1099,9 @@ class ShopeeOrderService
         $retriedPollingFailures = [];
 
         for ($attempt = 1; $attempt <= $maxPollAttempts; $attempt++) {
-            $docQueryList = $this->buildWaybillOrderList($pendingOrders, true, false);
-            $resultResp = $this->postApi($account, '/api/v2/logistics/get_shipping_document_result', [
-                'order_list' => $docQueryList,
+            $docQueryList = $this->buildWaybillOrderList($pendingOrders, true, false, $isBookingBatch);
+            $resultResp = $this->postApi($account, $resultEndpoint, [
+                $listKey => $docQueryList,
             ]);
 
             $resultList = $resultResp['response']['result_list'] ?? [];
@@ -988,7 +1114,7 @@ class ShopeeOrderService
                 if (! is_array($entry)) {
                     continue;
                 }
-                $sn = (string) ($entry['order_sn'] ?? '');
+                $sn = (string) ($entry['booking_sn'] ?? $entry['order_sn'] ?? '');
                 $status = strtoupper((string) ($entry['status'] ?? ''));
                 if ($sn !== '' && $status !== '') {
                     $statusBySn[$sn] = $status;
@@ -1021,7 +1147,7 @@ class ShopeeOrderService
             if (! empty($transientPollFailOrders) && $attempt < $maxPollAttempts) {
                 usleep(1000000);
                 $this->hydrateMissingTrackingNumbersForOrders($account, $transientPollFailOrders, 1);
-                $this->requestCreateShippingDocuments($account, $transientPollFailOrders);
+                $this->requestCreateShippingDocuments($account, $transientPollFailOrders, $isBookingBatch);
             }
 
             $pendingOrders = array_values(array_filter(
@@ -1090,10 +1216,10 @@ class ShopeeOrderService
 
         $downloadResp = $this->postBinaryApi(
             $account,
-            '/api/v2/logistics/download_shipping_document',
+            $downloadEndpoint,
             [
                 'shipping_document_type' => self::WAYBILL_DOCUMENT_TYPE,
-                'order_list'             => $this->buildWaybillOrderList($readyOrders, false, false),
+                $listKey                 => $this->buildWaybillOrderList($readyOrders, $isBookingBatch, false, $isBookingBatch),
             ],
             60
         );
@@ -1102,8 +1228,21 @@ class ShopeeOrderService
         if (! str_starts_with($binary, '%PDF-')) {
             $decoded = json_decode($binary, true);
             if (is_array($decoded)) {
+                $fileUrl = trim((string) ($decoded['response']['file_url'] ?? $decoded['file_url'] ?? ''));
+                if ($fileUrl !== '' && empty($decoded['error'])) {
+                    $pdfFetch = Http::timeout(40)->get($fileUrl);
+                    $fetchedBytes = (string) $pdfFetch->body();
+                    if ($pdfFetch->successful() && str_starts_with($fetchedBytes, '%PDF-')) {
+                        $binary = $fetchedBytes;
+                    }
+                }
+            }
+        }
+        if (! str_starts_with($binary, '%PDF-')) {
+            $decoded = json_decode($binary, true);
+            if (is_array($decoded)) {
                 throw new RuntimeException(
-                    $this->formatShopeeApiError($decoded, $downloadResp->status(), '/api/v2/logistics/download_shipping_document')
+                    $this->formatShopeeApiError($decoded, $downloadResp->status(), $downloadEndpoint)
                 );
             }
             throw new RuntimeException('Respon unduhan resi Shopee bukan dokumen PDF yang valid.');
@@ -1214,9 +1353,10 @@ class ShopeeOrderService
 
     /**
      * Pipeline baca bersama untuk mengambil detail + escrow paralel, persist lokal & Cut Off,
-     * serta melengkapi tracking number yang masih kosong.
+     * serta melengkapi tracking number yang masih kosong (mendukung order reguler maupun reservasi kilat).
      *
      * @param  array<int, string>  $orderSns
+     * @param  array<int, string>  $bookingSns
      * @return array{total_fetched: int, synced_orders: int, changed_orders: int, cutoff_created: int, cutoff_updated: int, last_synced_at: ?string, message: string}
      */
     private function syncOrderSnListPipeline(
@@ -1225,14 +1365,19 @@ class ShopeeOrderService
         bool $syncCutOff = true,
         bool $updateAccountTimestamps = true,
         string $emptyMessage = 'Tidak ada pesanan Shopee pada rentang waktu tersebut.',
-        bool $lightweightAutoSync = false
+        bool $lightweightAutoSync = false,
+        array $bookingSns = []
     ): array {
         $normalizedSns = array_values(array_unique(array_filter(
             array_map(static fn ($sn): string => trim((string) $sn), $orderSns),
             static fn (string $sn): bool => $sn !== ''
         )));
+        $normalizedBookingSns = array_values(array_unique(array_filter(
+            array_map(static fn ($sn): string => trim((string) $sn), $bookingSns),
+            static fn (string $sn): bool => $sn !== ''
+        )));
 
-        if (empty($normalizedSns)) {
+        if (empty($normalizedSns) && empty($normalizedBookingSns)) {
             if ($updateAccountTimestamps) {
                 $this->markAccountSyncSuccess($account);
             }
@@ -1251,7 +1396,7 @@ class ShopeeOrderService
         [
             'detailed_orders' => $detailedOrders,
             'escrow_map'      => $escrowMap,
-        ] = $this->fetchDetailsAndEscrowConcurrent($account, $normalizedSns, $syncCutOff, ! $lightweightAutoSync);
+        ] = $this->fetchDetailsAndEscrowConcurrent($account, $normalizedSns, $syncCutOff, ! $lightweightAutoSync, $normalizedBookingSns);
 
         if (empty($detailedOrders)) {
             if ($updateAccountTimestamps) {
@@ -1367,6 +1512,7 @@ class ShopeeOrderService
             $candidates[$sn] = [
                 'status'         => $status,
                 'package_number' => $packageNumber,
+                'is_booking'     => ! empty($order['_is_booking']) || ($order['record_type'] ?? '') === 'booking',
             ];
         }
 
@@ -1421,14 +1567,19 @@ class ShopeeOrderService
         ShopeeAccount &$account,
         array $orderSns,
         bool $fetchEscrow = true,
-        bool $allowSerialEscrowFallback = true
+        bool $allowSerialEscrowFallback = true,
+        array $bookingSns = []
     ): array {
         $normalizedSns = array_values(array_unique(array_filter(
             array_map(static fn ($sn): string => trim((string) $sn), $orderSns),
             static fn (string $sn): bool => $sn !== ''
         )));
+        $normalizedBookingSns = array_values(array_unique(array_filter(
+            array_map(static fn ($sn): string => trim((string) $sn), $bookingSns),
+            static fn (string $sn): bool => $sn !== ''
+        )));
 
-        if (empty($normalizedSns)) {
+        if (empty($normalizedSns) && empty($normalizedBookingSns)) {
             return [
                 'detailed_orders' => [],
                 'escrow_map'      => [],
@@ -1530,6 +1681,13 @@ class ShopeeOrderService
             }
         }
 
+        if (! empty($normalizedBookingSns)) {
+            $normalizedBookings = $this->syncService->fetchNormalizedBookingsSafe($account, $normalizedBookingSns);
+            if (! empty($normalizedBookings)) {
+                $detailedOrders = array_merge($detailedOrders, $normalizedBookings);
+            }
+        }
+
         return [
             'detailed_orders' => $detailedOrders,
             'escrow_map'      => $escrowMap,
@@ -1560,9 +1718,16 @@ class ShopeeOrderService
 
         $existingBySn = collect();
         if (Schema::hasTable('shopee_orders')) {
+            $cols = ['order_sn', 'tracking_number', 'package_number'];
+            if (Schema::hasColumn('shopee_orders', 'record_type')) {
+                $cols[] = 'record_type';
+            }
+            if (Schema::hasColumn('shopee_orders', 'booking_sn')) {
+                $cols[] = 'booking_sn';
+            }
             $existingBySn = ShopeeOrder::where('shopee_account_id', $account->id)
                 ->whereIn('order_sn', array_keys($candidates))
-                ->get(['order_sn', 'tracking_number', 'package_number'])
+                ->get($cols)
                 ->keyBy('order_sn');
         }
 
@@ -1575,9 +1740,13 @@ class ShopeeOrderService
             }
 
             $packageNumber = $meta['package_number'];
-            $targets[$sn] = $packageNumber !== ''
-                ? $packageNumber
-                : trim((string) ($existing?->package_number ?? ''));
+            $isBooking = ! empty($meta['is_booking']) || ($existing !== null && $existing->isBooking());
+            $targets[$sn] = [
+                'package_number' => $packageNumber !== ''
+                    ? $packageNumber
+                    : trim((string) ($existing?->package_number ?? '')),
+                'is_booking'     => $isBooking,
+            ];
 
             if (count($targets) >= $limit) {
                 break;
@@ -1593,12 +1762,16 @@ class ShopeeOrderService
             try {
                 $responses = Http::pool(function (Pool $pool) use ($account, $targetBatch): array {
                     $reqs = [];
-                    foreach ($targetBatch as $sn => $packageNumber) {
+                    foreach ($targetBatch as $sn => $targetMeta) {
+                        $isBooking = ! empty($targetMeta['is_booking']);
+                        $endpoint = $isBooking
+                            ? '/api/v2/logistics/get_booking_tracking_number'
+                            : '/api/v2/logistics/get_tracking_number';
                         $query = $this->filterNonEmpty([
-                            'order_sn'       => $sn,
-                            'package_number' => $packageNumber,
+                            ($isBooking ? 'booking_sn' : 'order_sn') => $sn,
+                            'package_number'                         => $targetMeta['package_number'] ?? '',
                         ]);
-                        $url = $this->buildSignedUrl($account, '/api/v2/logistics/get_tracking_number', $query);
+                        $url = $this->buildSignedUrl($account, $endpoint, $query);
                         $reqs[$sn] = $pool->as((string) $sn)->timeout(15)->get($url);
                     }
 
@@ -1958,24 +2131,29 @@ class ShopeeOrderService
     }
 
     /**
-     * Panggil create_shipping_document dengan toleransi already-created & isolasi kegagalan batch > 1 pesanan.
+     * Panggil create_shipping_document / create_booking_shipping_document dengan toleransi already-created.
      *
      * @param  array<int, ShopeeOrder>  $orders
      * @return array<int, array<string, mixed>>
      */
-    private function requestCreateShippingDocuments(ShopeeAccount &$account, array $orders): array
+    private function requestCreateShippingDocuments(ShopeeAccount &$account, array $orders, bool $isBookingBatch = false): array
     {
+        $createEndpoint = $isBookingBatch
+            ? '/api/v2/logistics/create_booking_shipping_document'
+            : '/api/v2/logistics/create_shipping_document';
+        $listKey = $isBookingBatch ? 'booking_list' : 'order_list';
+
         try {
-            $resp = $this->postApi($account, '/api/v2/logistics/create_shipping_document', [
-                'order_list' => $this->buildWaybillOrderList($orders, true, true),
+            $resp = $this->postApi($account, $createEndpoint, [
+                $listKey => $this->buildWaybillOrderList($orders, true, true, $isBookingBatch),
             ]);
 
-            $list = $resp['response']['result_list'] ?? [];
+            $list = $resp['response']['result_list'] ?? $resp['response']['failures'] ?? [];
 
             return is_array($list) ? $list : [];
         } catch (\Throwable $e) {
             if ($this->isAlreadyCreatedWaybillError($e->getMessage())) {
-                Log::info('Shopee create_shipping_document already created notice: ' . $e->getMessage());
+                Log::info("Shopee {$createEndpoint} already created notice: " . $e->getMessage());
 
                 return [];
             }
@@ -1988,14 +2166,14 @@ class ShopeeOrderService
                 throw $e;
             }
 
-            Log::warning('Shopee create_shipping_document batch fallback ke per-order: ' . $e->getMessage());
+            Log::warning("Shopee {$createEndpoint} batch fallback ke per-order: " . $e->getMessage());
             $combinedResults = [];
             foreach ($orders as $singleOrder) {
                 try {
-                    $singleResp = $this->postApi($account, '/api/v2/logistics/create_shipping_document', [
-                        'order_list' => $this->buildWaybillOrderList([$singleOrder], true, true),
+                    $singleResp = $this->postApi($account, $createEndpoint, [
+                        $listKey => $this->buildWaybillOrderList([$singleOrder], true, true, $isBookingBatch),
                     ]);
-                    $singleList = $singleResp['response']['result_list'] ?? [];
+                    $singleList = $singleResp['response']['result_list'] ?? $singleResp['response']['failures'] ?? [];
                     if (is_array($singleList)) {
                         foreach ($singleList as $entry) {
                             if (is_array($entry)) {
@@ -2005,13 +2183,13 @@ class ShopeeOrderService
                     }
                 } catch (\Throwable $singleErr) {
                     if ($this->isAlreadyCreatedWaybillError($singleErr->getMessage())) {
-                        Log::info("Shopee create_shipping_document ({$singleOrder->order_sn}) already created.");
+                        Log::info("Shopee {$createEndpoint} ({$singleOrder->order_sn}) already created.");
                         continue;
                     }
                     $combinedResults[] = [
-                        'order_sn'     => $singleOrder->order_sn,
-                        'fail_error'   => 'CREATE_FAILED',
-                        'fail_message' => $singleErr->getMessage(),
+                        ($isBookingBatch ? 'booking_sn' : 'order_sn') => $singleOrder->order_sn,
+                        'fail_error'                                  => 'CREATE_FAILED',
+                        'fail_message'                                => $singleErr->getMessage(),
                     ];
                 }
             }
@@ -2021,7 +2199,7 @@ class ShopeeOrderService
     }
 
     /**
-     * Ekstrak daftar pesanan yang benar-benar gagal dari result_list create_shipping_document.
+     * Ekstrak daftar pesanan yang benar-benar gagal dari result_list create_shipping_document / create_booking_shipping_document.
      *
      * @param  array<int, array<string, mixed>>  $resultList
      * @return array<string, string>
@@ -2033,9 +2211,9 @@ class ShopeeOrderService
             if (! is_array($entry)) {
                 continue;
             }
-            $sn = (string) ($entry['order_sn'] ?? '');
-            $failErr = trim((string) ($entry['fail_error'] ?? ''));
-            $failMsg = trim((string) ($entry['fail_message'] ?? ''));
+            $sn = (string) ($entry['booking_sn'] ?? $entry['order_sn'] ?? '');
+            $failErr = trim((string) ($entry['fail_error'] ?? $entry['error'] ?? ''));
+            $failMsg = trim((string) ($entry['fail_message'] ?? $entry['message'] ?? ''));
             if ($sn === '' || ($failErr === '' && $failMsg === '')) {
                 continue;
             }
@@ -2132,12 +2310,16 @@ class ShopeeOrderService
                     $responses = Http::pool(function (Pool $pool) use ($account, $missing): array {
                         $reqs = [];
                         foreach ($missing as $order) {
+                            $isBooking = $order->isBooking();
                             $resolvedPkg = $this->resolvePackageNumber($account, $order->order_sn, $order->package_number ?: null);
+                            $endpoint = $isBooking
+                                ? '/api/v2/logistics/get_booking_tracking_number'
+                                : '/api/v2/logistics/get_tracking_number';
                             $query = $this->filterNonEmpty([
-                                'order_sn'       => $order->order_sn,
-                                'package_number' => $resolvedPkg,
+                                ($isBooking ? 'booking_sn' : 'order_sn') => $order->order_sn,
+                                'package_number'                         => $resolvedPkg,
                             ]);
-                            $url = $this->buildSignedUrl($account, '/api/v2/logistics/get_tracking_number', $query);
+                            $url = $this->buildSignedUrl($account, $endpoint, $query);
                             $reqs[$order->order_sn] = $pool->as($order->order_sn)->timeout(15)->get($url);
                         }
 
@@ -2196,8 +2378,9 @@ class ShopeeOrderService
      * @param  array<int, ShopeeOrder>  $orders
      * @return array<int, array<string, string>>
      */
-    private function buildWaybillOrderList(array $orders, bool $includeType, bool $includeTracking): array
+    private function buildWaybillOrderList(array $orders, bool $includeType, bool $includeTracking, bool $isBookingBatch = false): array
     {
+        $snKey = $isBookingBatch ? 'booking_sn' : 'order_sn';
         $items = [];
         foreach ($orders as $order) {
             $pkgList = is_array($order->package_list_json) ? $order->package_list_json : [];
@@ -2222,7 +2405,7 @@ class ShopeeOrderService
             if (count($activePackages) > 1) {
                 foreach ($activePackages as $pkgNo => $pkgTracking) {
                     $items[] = $this->filterNonEmpty([
-                        'order_sn'               => $order->order_sn,
+                        $snKey                   => $order->order_sn,
                         'package_number'         => $pkgNo,
                         'tracking_number'        => $includeTracking ? (($pkgTracking !== '' ? $pkgTracking : $order->tracking_number) ?: null) : null,
                         'shipping_document_type' => $includeType ? self::WAYBILL_DOCUMENT_TYPE : null,
@@ -2232,7 +2415,7 @@ class ShopeeOrderService
             }
 
             $items[] = $this->filterNonEmpty([
-                'order_sn'               => $order->order_sn,
+                $snKey                   => $order->order_sn,
                 'package_number'         => $order->package_number ?: null,
                 'tracking_number'        => $includeTracking ? ($order->tracking_number ?: null) : null,
                 'shipping_document_type' => $includeType ? self::WAYBILL_DOCUMENT_TYPE : null,

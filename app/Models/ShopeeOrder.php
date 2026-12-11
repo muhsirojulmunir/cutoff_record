@@ -81,7 +81,7 @@ class ShopeeOrder extends Model
         self::TAB_UNPAID    => ['UNPAID'],
         self::TAB_TO_SHIP   => ['READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP'],
         self::TAB_SHIPPED   => ['SHIPPED'],
-        self::TAB_COMPLETED => ['TO_CONFIRM_RECEIVE', 'COMPLETED'],
+        self::TAB_COMPLETED => ['TO_CONFIRM_RECEIVE', 'COMPLETED', 'MATCHED'],
         self::TAB_CANCELLED => ['IN_CANCEL', 'CANCELLED', 'TO_RETURN'],
     ];
 
@@ -90,7 +90,10 @@ class ShopeeOrder extends Model
 
     protected $fillable = [
         'shopee_account_id',
+        'record_type',
         'order_sn',
+        'booking_sn',
+        'matched_order_sn',
         'package_number',
         'order_status',
         'logistics_status',
@@ -235,9 +238,12 @@ class ShopeeOrder extends Model
 
     private static ?bool $checkoutCarrierColumnExists = null;
 
+    private static ?bool $bookingColumnsExist = null;
+
     public static function resetSchemaFlags(): void
     {
         self::$checkoutCarrierColumnExists = null;
+        self::$bookingColumnsExist = null;
     }
 
     private static function hasCheckoutCarrierColumn(): bool
@@ -251,6 +257,26 @@ class ShopeeOrder extends Model
                 && \Illuminate\Support\Facades\Schema::hasColumn('shopee_orders', 'checkout_shipping_carrier');
             if ($exists) {
                 self::$checkoutCarrierColumnExists = true;
+            }
+
+            return $exists;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private static function hasBookingColumns(): bool
+    {
+        if (self::$bookingColumnsExist === true && ! app()->runningUnitTests()) {
+            return true;
+        }
+
+        try {
+            $exists = \Illuminate\Support\Facades\Schema::hasTable('shopee_orders')
+                && \Illuminate\Support\Facades\Schema::hasColumn('shopee_orders', 'record_type')
+                && \Illuminate\Support\Facades\Schema::hasColumn('shopee_orders', 'booking_sn');
+            if ($exists) {
+                self::$bookingColumnsExist = true;
             }
 
             return $exists;
@@ -311,6 +337,10 @@ class ShopeeOrder extends Model
             '%express delivery%',
             '%fast shipping%',
         ]);
+
+        if ($column === 'shipping_carrier' && self::hasBookingColumns()) {
+            return "(NOT {$instant} AND (record_type = 'booking' OR booking_sn IS NOT NULL OR {$kilat}))";
+        }
 
         return "(NOT {$instant} AND {$kilat})";
     }
@@ -376,10 +406,19 @@ class ShopeeOrder extends Model
             || str_contains($carrier, 'grab');
     }
 
+    public function isBooking(): bool
+    {
+        return $this->record_type === 'booking' || ! empty($this->booking_sn);
+    }
+
     public function isKilat(): bool
     {
         if ($this->isInstant()) {
             return false;
+        }
+
+        if ($this->isBooking()) {
+            return true;
         }
 
         $carrier = strtolower(trim(((string) $this->shipping_carrier) . ' ' . ((string) ($this->checkout_shipping_carrier ?? ''))));
@@ -411,6 +450,7 @@ class ShopeeOrder extends Model
             'SHIPPED'            => 'Dikirim',
             'TO_CONFIRM_RECEIVE' => 'Pesanan Tiba',
             'COMPLETED'          => 'Selesai',
+            'MATCHED'            => 'Cocok dengan Pesanan',
             'IN_CANCEL'          => 'Pengajuan Pembatalan',
             'CANCELLED'          => 'Dibatalkan',
             'TO_RETURN'          => 'Pengembalian',
@@ -423,7 +463,10 @@ class ShopeeOrder extends Model
         return function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('shopee_account_id')->index();
+            $table->string('record_type', 20)->default('order')->index();
             $table->string('order_sn', 64)->index();
+            $table->string('booking_sn', 64)->nullable()->index();
+            $table->string('matched_order_sn', 64)->nullable()->index();
             $table->string('package_number', 64)->nullable()->index();
             $table->string('order_status', 40)->default('READY_TO_SHIP')->index();
             $table->string('logistics_status', 64)->nullable();

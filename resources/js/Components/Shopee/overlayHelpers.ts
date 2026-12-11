@@ -74,6 +74,10 @@ export const ORDER_STATUS_META: Record<string, OrderStatusMeta> = {
     label: 'Selesai',
     classes: 'border-emerald-200 bg-emerald-50 text-emerald-800',
   },
+  MATCHED: {
+    label: 'Cocok dengan Pesanan',
+    classes: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  },
   IN_CANCEL: {
     label: 'Pengajuan Pembatalan',
     classes: 'border-rose-200 bg-rose-50 text-rose-800',
@@ -113,9 +117,11 @@ export function isInstantCarrier(
 
 export function isKilatCarrier(
   carrier: string | null | undefined,
-  checkoutCarrier?: string | null | undefined
+  checkoutCarrier?: string | null | undefined,
+  isBooking?: boolean
 ): boolean {
   if (isInstantCarrier(carrier, checkoutCarrier)) return false;
+  if (isBooking) return true;
   const combined = [carrier, checkoutCarrier].filter(Boolean).join(' ').trim();
   if (!combined) return false;
   return /kilat|next[\s_]*day|besok|sicepat\s*best|jne\s*yes|j&t\s*super|jnt\s*super|pos\s*express|tiki\s*ons|paxel|prioritas|express\s*delivery|fast\s*shipping/i.test(

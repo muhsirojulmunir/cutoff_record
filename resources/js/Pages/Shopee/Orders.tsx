@@ -1267,13 +1267,19 @@ export default function ShopeeOrdersPage({
         }
       };
 
+      const bookingEligible = eligible.filter((o) => o.record_type === 'booking');
+      const regularEligible = eligible.filter((o) => o.record_type !== 'booking');
+      const hasMixedTypes = bookingEligible.length > 0 && regularEligible.length > 0;
+
       try {
-        if (isMass && eligible.length > MAX_SHOPEE_BATCH) {
+        if (isMass && (eligible.length > MAX_SHOPEE_BATCH || hasMixedTypes)) {
           const mergedPdf = await PDFDocument.create();
           const allReadyOrderSns: string[] = [];
           const chunks: ShopeeOrderRecord[][] = [];
-          for (let i = 0; i < eligible.length; i += MAX_SHOPEE_BATCH) {
-            chunks.push(eligible.slice(i, i + MAX_SHOPEE_BATCH));
+          for (const group of [regularEligible, bookingEligible]) {
+            for (let i = 0; i < group.length; i += MAX_SHOPEE_BATCH) {
+              chunks.push(group.slice(i, i + MAX_SHOPEE_BATCH));
+            }
           }
 
           for (let idx = 0; idx < chunks.length; idx++) {
@@ -2775,8 +2781,9 @@ export default function ShopeeOrdersPage({
               const isShipped = normalizedStatus === 'SHIPPED';
               const isInCancel = normalizedStatus === 'IN_CANCEL';
               const isPrintingThis = printingTarget === order.order_sn;
+              const isBooking = order.record_type === 'booking' || Boolean(order.booking_sn);
               const isInstant = isInstantCarrier(order.shipping_carrier, order.checkout_shipping_carrier);
-              const isKilat = isKilatCarrier(order.shipping_carrier, order.checkout_shipping_carrier);
+              const isKilat = isKilatCarrier(order.shipping_carrier, order.checkout_shipping_carrier, isBooking);
               const deadline = getDeadlineState(
                 order.ship_by_date,
                 order.order_created_at,
@@ -2866,11 +2873,13 @@ export default function ShopeeOrdersPage({
                       )}
 
                       <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1">
-                        <span className="text-[11px] text-slate-400">No. Pesanan</span>
+                        <span className="text-[11px] text-slate-400">
+                          {isBooking ? 'No. Reservasi' : 'No. Pesanan'}
+                        </span>
                         <button
                           type="button"
                           onClick={() => openOrderDrawer(order, false)}
-                          title="Klik untuk melihat Rincian Pesanan"
+                          title={isBooking ? 'Klik untuk melihat Rincian Reservasi Kilat' : 'Klik untuk melihat Rincian Pesanan'}
                           className="cursor-pointer font-mono text-xs font-bold text-slate-900 transition-colors hover:text-[#EE4D2D] hover:underline"
                         >
                           {order.order_sn}
@@ -2879,9 +2888,13 @@ export default function ShopeeOrdersPage({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleCopyText(snCopyKey, order.order_sn, 'No. Pesanan');
+                            handleCopyText(
+                              snCopyKey,
+                              order.order_sn,
+                              isBooking ? 'No. Reservasi' : 'No. Pesanan'
+                            );
                           }}
-                          title="Salin No. Pesanan"
+                          title={isBooking ? 'Salin No. Reservasi' : 'Salin No. Pesanan'}
                           className="ml-0.5 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
                         >
                           {copiedKey === snCopyKey ? (
@@ -3037,9 +3050,17 @@ export default function ShopeeOrdersPage({
                         order.checkout_shipping_carrier.trim().toLowerCase() !==
                           (order.shipping_carrier || '').trim().toLowerCase() && (
                           <p className="text-[11px] font-medium text-slate-500">
-                            Opsi Checkout: <span className="text-slate-700">{order.checkout_shipping_carrier}</span>
+                            {isBooking ? 'Tipe' : 'Opsi Checkout'}:{' '}
+                            <span className="text-slate-700">{order.checkout_shipping_carrier}</span>
                           </p>
                         )}
+                      {isBooking && (
+                        <p className="text-[11px] font-medium text-sky-700">
+                          {order.matched_order_sn
+                            ? `Cocok dg Pesanan ${order.matched_order_sn}`
+                            : 'Dibuat oleh Shopee (Advance Fulfilment)'}
+                        </p>
+                      )}
 
                       <div className="space-y-0.5">
                         <span className="text-[11px] text-slate-400">No. Resi</span>

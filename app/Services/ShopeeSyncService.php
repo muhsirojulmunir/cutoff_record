@@ -334,8 +334,9 @@ class ShopeeSyncService
         }
 
         $orderSns = array_keys($allOrderSns);
+        $bookingSns = $this->collectBookingSnsSafe($account, $timeFrom, $timeTo, $includeUpdateWindow);
 
-        if (empty($orderSns)) {
+        if (empty($orderSns) && empty($bookingSns)) {
             $account->update([
                 'last_synced_at'   => now(),
                 'last_sync_status' => 'success',
@@ -436,6 +437,13 @@ class ShopeeSyncService
             }
         }
 
+        if (! empty($bookingSns)) {
+            $normalizedBookings = $this->fetchNormalizedBookingsSafe($account, $bookingSns);
+            if (! empty($normalizedBookings)) {
+                $detailedOrders = array_merge($detailedOrders, $normalizedBookings);
+            }
+        }
+
         if (empty($detailedOrders)) {
             $account->update([
                 'last_synced_at'   => now(),
@@ -472,9 +480,13 @@ class ShopeeSyncService
         bool $updateAccountTimestamps = true
     ): array {
         $allOrderSnsToSave = [];
+        $regularOrderSnsForEscrow = [];
         foreach ($detailedOrders as $o) {
             if (! empty($o['order_sn'])) {
                 $allOrderSnsToSave[] = $o['order_sn'];
+                if (empty($o['_is_booking'])) {
+                    $regularOrderSnsForEscrow[] = $o['order_sn'];
+                }
             }
         }
 
@@ -499,8 +511,8 @@ class ShopeeSyncService
 
         // Ambil rincian escrow secara paralel (Http::pool) untuk pesanan yang belum terambil di escrowMap
         // Chunk kecil (5) agar tidak terkena rate limit QPS Shopee pada endpoint get_escrow_detail
-        if ($fetchMissingEscrow) {
-            $missingEscrowSns = array_values(array_diff($allOrderSnsToSave, array_keys($escrowMap)));
+        if ($fetchMissingEscrow && ! empty($regularOrderSnsForEscrow)) {
+            $missingEscrowSns = array_values(array_diff($regularOrderSnsForEscrow, array_keys($escrowMap)));
             if (! empty($missingEscrowSns)) {
                 $chunksMissing = array_chunk($missingEscrowSns, 5);
                 foreach ($chunksMissing as $snBatch) {
@@ -570,6 +582,7 @@ class ShopeeSyncService
             foreach ($detailedOrders as $order) {
                 $orderSn = $order['order_sn'] ?? null;
                 if (! $orderSn) continue;
+                $isBooking = ! empty($order['_is_booking']);
 
                 // 1. Extract item list from root or package_list
                 $items = $order['item_list'] ?? [];
@@ -585,7 +598,7 @@ class ShopeeSyncService
                 // 2. Extract total quantity
                 $totalQty = 0;
                 foreach ($items as $it) {
-                    $totalQty += (int) ($it['model_quantity_purchased'] ?? $it['quantity_purchased'] ?? $it['model_quantity'] ?? 1);
+                    $totalQty += (int) ($it['model_quantity_purchased'] ?? $it['quantity_purchased'] ?? $it['model_quantity'] ?? $it['quantity'] ?? 1);
                 }
                 if ($totalQty <= 0) $totalQty = 1;
 
@@ -613,7 +626,9 @@ class ShopeeSyncService
                     || stripos($rawPayment, 'cash on delivery') !== false
                     || stripos($rawPayment, 'cod') !== false;
 
-                if ($isCod) {
+                if ($isBooking) {
+                    $paymentMethod = 'Reservasi Kilat (Shopee)';
+                } elseif ($isCod) {
                     $paymentMethod = 'COD (Bayar di Tempat)';
                     if ($statusText === 'Belum Bayar' || $rawStatus === 'UNPAID') {
                         $statusText = 'Perlu Dikirim [COD]';
@@ -656,8 +671,8 @@ class ShopeeSyncService
                 // 5. Calculate total amount / net income
                 // Rumus ERP: Est. Bersih = (Subtotal Pesanan - Voucher Ditanggung Penjual) * 79%
                 // Jika pesanan dibatalkan, Est. Bersih = Rp 0 agar tidak menggelembungkan omset.
-                $escrowIncome = $escrowMap[$orderSn] ?? [];
-                if ($fetchMissingEscrow && empty($escrowIncome)) {
+                $escrowIncome = $isBooking ? [] : ($escrowMap[$orderSn] ?? []);
+                if (! $isBooking && $fetchMissingEscrow && empty($escrowIncome)) {
                     /** @var \App\Models\ShopeeAccount $account */
                     $escrowIncome = $this->fetchSingleEscrowDetail($account, $orderSn);
                     if (! empty($escrowIncome)) {
@@ -669,7 +684,14 @@ class ShopeeSyncService
                 if (empty($orderForCalc['item_list']) && ! empty($items)) {
                     $orderForCalc['item_list'] = $items;
                 }
-                $calc          = $this->calculateNetIncome($orderForCalc, $escrowIncome, $isOrderCancelled);
+                if ($isBooking) {
+                    $calc = [
+                        'est_net_income' => 0.0,
+                        'breakdown'      => CutOffOrder::buildFinancialBreakdown($items, 0.0, 0.79, 0.0, $isOrderCancelled),
+                    ];
+                } else {
+                    $calc = $this->calculateNetIncome($orderForCalc, $escrowIncome, $isOrderCancelled);
+                }
                 $calculatedNet = $calc['est_net_income'];
 
                 $cancelByLabel = $orderRecorder->formatCancelByLabel(isset($order['cancel_by']) ? (string) $order['cancel_by'] : null);
@@ -678,7 +700,7 @@ class ShopeeSyncService
                 // Hitung Keuangan:
                 // est_net_income: SELALU menyimpan nilai rumus resmi (Subtotal Pesanan - Voucher Ditanggung Penjual) * 79% (sama persis dengan spreadsheet admin)
                 // marketplace_net_payout: pencairan aktual (0 jika Batal, atau nilai escrow riil jika sudah ada)
-                $keteranganSolutif = null;
+                $keteranganSolutif = $isBooking ? 'No. Reservasi Pengiriman Kilat (Dibuat oleh Shopee)' : null;
                 $estNet            = $isOrderCancelled ? 0.0 : $calculatedNet;
                 $netPayout         = $isOrderCancelled ? 0.0 : $calculatedNet;
 
@@ -737,12 +759,16 @@ class ShopeeSyncService
                     $variationName .= ' (+' . (count($items) - 1) . ' item)';
                 }
 
+                $buyerUsernamePayload = $isBooking
+                    ? (! empty($order['_matched_order_sn']) ? "Reservasi -> {$order['_matched_order_sn']}" : 'Reservasi Pengiriman Kilat')
+                    : ($order['buyer_username'] ?? $order['buyer_user_id'] ?? null);
+
                 $payload = [
                     'order_date'             => $orderDate,
                     'ship_by_date'           => $shipByDate,
                     'channel'                => 'SH',
                     'order_number'           => $orderSn,
-                    'buyer_username'         => $order['buyer_username'] ?? $order['buyer_user_id'] ?? null,
+                    'buyer_username'         => $buyerUsernamePayload,
                     'shipping_courier'       => $shippingCourier,
                     'payment_method'         => $paymentMethod,
                     'sku_utama'              => self::normalizeSku(isset($firstItem['model_sku']) ? (string) $firstItem['model_sku'] : null)
@@ -1000,6 +1026,7 @@ class ShopeeSyncService
             'SHIPPED'             => 'Dikirim',
             'TO_CONFIRM_RECEIVE'  => 'Tiba di Tujuan',
             'COMPLETED'           => 'Selesai',
+            'MATCHED'             => 'Selesai',
             'IN_CANCEL'           => 'Pengajuan Batal',
             'CANCELLED'           => 'Batal',
             'TO_RETURN'           => 'RJ (Retur)',
@@ -1121,6 +1148,260 @@ class ShopeeSyncService
         }
 
         return $data['response']['order_list'] ?? [];
+    }
+
+    /**
+     * Fetch raw booking list (Advance Fulfilment / Pengiriman Kilat No. Reservasi) from Shopee API v2.
+     */
+    public function fetchBookingListRaw(
+        ShopeeAccount $account,
+        int $timeFrom,
+        int $timeTo,
+        int $pageSize = 100,
+        ?string $bookingStatus = null,
+        string $timeRangeField = 'create_time'
+    ): array {
+        $path              = '/api/v2/order/get_booking_list';
+        $accessToken       = (string) ($account->access_token ?? '');
+        $shopId            = (int) $account->shop_id;
+        $partnerId         = (int) $account->partner_id;
+        $partnerKey        = (string) $account->partner_key;
+        $resolvedTimeField = in_array($timeRangeField, ['create_time', 'update_time'], true) ? $timeRangeField : 'create_time';
+
+        $allBookings = [];
+        $cursor      = '';
+
+        do {
+            $timestamp = time();
+            $baseStr   = sprintf('%s%s%s%s%s', $partnerId, $path, $timestamp, $accessToken, $shopId);
+            $sign      = hash_hmac('sha256', $baseStr, $partnerKey);
+
+            $queryParams = [
+                'partner_id'       => $partnerId,
+                'timestamp'        => $timestamp,
+                'sign'             => $sign,
+                'access_token'     => $accessToken,
+                'shop_id'          => $shopId,
+                'time_range_field' => $resolvedTimeField,
+                'time_from'        => $timeFrom,
+                'time_to'          => $timeTo,
+                'page_size'        => $pageSize,
+            ];
+
+            if (! empty($bookingStatus)) {
+                $queryParams['booking_status'] = $bookingStatus;
+            }
+            if ($cursor !== '') {
+                $queryParams['cursor'] = $cursor;
+            }
+
+            $url = $this->host . $path . '?' . http_build_query($queryParams);
+            $response = Http::timeout(25)->get($url);
+            $data = $response->json();
+
+            if ($response->failed() || ! empty($data['error'])) {
+                throw new RuntimeException('Shopee Booking List Error: ' . ($data['message'] ?? $data['error'] ?? 'Gagal mengambil booking list'));
+            }
+
+            $resList = $data['response']['booking_list'] ?? [];
+            if (is_array($resList)) {
+                foreach ($resList as $item) {
+                    $allBookings[] = $item;
+                }
+            }
+
+            $hasMore = ! empty($data['response']['more']);
+            $cursor  = (string) ($data['response']['next_cursor'] ?? '');
+        } while ($hasMore && $cursor !== '');
+
+        return $allBookings;
+    }
+
+    /**
+     * Kumpulkan booking_sn (Advance Fulfilment / Pengiriman Kilat) secara aman tanpa memutus sinkronisasi reguler.
+     *
+     * @return array<int, string>
+     */
+    public function collectBookingSnsSafe(
+        ShopeeAccount $account,
+        int $timeFrom,
+        int $timeTo,
+        bool $includeUpdateWindow = false
+    ): array {
+        $maxWindow     = 14 * 86400;
+        $allBookingSns = [];
+        $timeFields    = $includeUpdateWindow ? ['create_time', 'update_time'] : ['create_time'];
+
+        foreach ($timeFields as $timeField) {
+            $currentTo = $timeTo;
+            while ($currentTo > $timeFrom) {
+                $currentFrom = max($timeFrom, $currentTo - $maxWindow);
+                try {
+                    $chunkList = $this->fetchBookingListRaw($account, $currentFrom, $currentTo, 100, null, $timeField);
+                    foreach ($chunkList as $bk) {
+                        $sn = trim((string) ($bk['booking_sn'] ?? ''));
+                        if ($sn !== '') {
+                            $allBookingSns[$sn] = true;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning("ShopeeSyncService fetchBookingListRaw ({$timeField}) notice: " . $e->getMessage());
+                    break;
+                }
+
+                $currentTo = $currentFrom;
+            }
+        }
+
+        if ($includeUpdateWindow && Schema::hasTable('shopee_orders') && Schema::hasColumn('shopee_orders', 'record_type')) {
+            $activeLocalBookingSns = ShopeeOrder::where('shopee_account_id', $account->id)
+                ->where('record_type', 'booking')
+                ->whereIn('order_status', ['READY_TO_SHIP', 'RETRY_SHIP', 'PROCESSED'])
+                ->orderByRaw('CASE WHEN last_synced_at IS NULL THEN 0 ELSE 1 END ASC, last_synced_at ASC')
+                ->limit(50)
+                ->pluck('order_sn');
+
+            foreach ($activeLocalBookingSns as $sn) {
+                $snStr = trim((string) $sn);
+                if ($snStr !== '') {
+                    $allBookingSns[$snStr] = true;
+                }
+            }
+        }
+
+        return array_keys($allBookingSns);
+    }
+
+    /**
+     * Build signed URL for get_booking_detail.
+     */
+    public function buildBookingDetailUrl(ShopeeAccount $account, array $bookingSns, ?string $optionalFields = null): string
+    {
+        $path        = '/api/v2/order/get_booking_detail';
+        $timestamp   = time();
+        $accessToken = (string) ($account->access_token ?? '');
+        $shopId      = (int) $account->shop_id;
+        $partnerId   = (int) $account->partner_id;
+        $partnerKey  = (string) $account->partner_key;
+
+        $baseStr = sprintf('%s%s%s%s%s', $partnerId, $path, $timestamp, $accessToken, $shopId);
+        $sign    = hash_hmac('sha256', $baseStr, $partnerKey);
+
+        $defaultFields = 'item_list,cancel_by,cancel_reason,fulfillment_flag,pickup_done_time,shipping_carrier,recipient_address,dropshipper,dropshipper_phone';
+
+        $queryParams = [
+            'partner_id'               => $partnerId,
+            'timestamp'                => $timestamp,
+            'sign'                     => $sign,
+            'access_token'             => $accessToken,
+            'shop_id'                  => $shopId,
+            'booking_sn_list'          => implode(',', $bookingSns),
+            'response_optional_fields' => ! empty($optionalFields) ? $optionalFields : $defaultFields,
+        ];
+
+        return $this->host . $path . '?' . http_build_query($queryParams);
+    }
+
+    /**
+     * Fetch raw booking details in batch from Shopee API v2.
+     */
+    public function fetchBookingDetailRaw(ShopeeAccount $account, array $bookingSns, ?string $optionalFields = null): array
+    {
+        if (empty($bookingSns)) {
+            return [];
+        }
+
+        $url = $this->buildBookingDetailUrl($account, $bookingSns, $optionalFields);
+        $response = Http::timeout(25)->get($url);
+        $data = $response->json();
+
+        if ($response->failed() || ! empty($data['error'])) {
+            throw new RuntimeException('Shopee Booking Detail Error: ' . ($data['message'] ?? $data['error'] ?? 'Gagal mengambil detail booking'));
+        }
+
+        return $data['response']['booking_list'] ?? [];
+    }
+
+    /**
+     * @param  array<int, string>  $bookingSns
+     * @return array<int, array<string, mixed>>
+     */
+    public function fetchNormalizedBookingsSafe(ShopeeAccount $account, array $bookingSns): array
+    {
+        if (empty($bookingSns)) {
+            return [];
+        }
+
+        $normalized = [];
+        foreach (array_chunk($bookingSns, 50) as $chunk) {
+            try {
+                $rawList = $this->fetchBookingDetailRaw($account, $chunk);
+                foreach ($rawList as $rawBooking) {
+                    if (! is_array($rawBooking)) {
+                        continue;
+                    }
+                    $mapped = $this->normalizeBookingAsOrderPayload($rawBooking);
+                    if ($mapped !== null) {
+                        $normalized[] = $mapped;
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('ShopeeSyncService fetchBookingDetailRaw notice: ' . $e->getMessage());
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Konversi payload get_booking_detail Shopee menjadi format kanonik order agar dapat diproses seragam.
+     *
+     * @param  array<string, mixed>  $booking
+     * @return array<string, mixed>|null
+     */
+    public function normalizeBookingAsOrderPayload(array $booking): ?array
+    {
+        $bookingSn = trim((string) ($booking['booking_sn'] ?? ''));
+        if ($bookingSn === '') {
+            return null;
+        }
+
+        $matchedOrderSn = trim((string) ($booking['order_sn'] ?? ''));
+        $bookingStatus = strtoupper(trim((string) ($booking['booking_status'] ?? 'READY_TO_SHIP')));
+        if ($bookingStatus === '') {
+            $bookingStatus = 'READY_TO_SHIP';
+        }
+
+        $packageList = is_array($booking['package_list'] ?? null) ? array_values($booking['package_list']) : [];
+        $shippingCarrier = trim((string) ($booking['shipping_carrier'] ?? ''));
+        if ($shippingCarrier === '' && ! empty($packageList[0]['shipping_carrier'])) {
+            $shippingCarrier = trim((string) $packageList[0]['shipping_carrier']);
+        }
+
+        $trackingNumber = trim((string) ($booking['tracking_number'] ?? ''));
+        if ($trackingNumber === '' && ! empty($packageList[0]['tracking_number'])) {
+            $trackingNumber = trim((string) $packageList[0]['tracking_number']);
+        }
+
+        $recipient = is_array($booking['recipient_address'] ?? null) ? $booking['recipient_address'] : null;
+        $buyerLabel = ! empty($recipient['name'])
+            ? trim((string) $recipient['name'])
+            : ($matchedOrderSn !== '' ? "Reservasi -> {$matchedOrderSn}" : 'Reservasi Kilat Shopee');
+
+        return array_merge($booking, [
+            '_is_booking'               => true,
+            '_matched_order_sn'         => $matchedOrderSn !== '' ? $matchedOrderSn : null,
+            'record_type'               => 'booking',
+            'booking_sn'                => $bookingSn,
+            'order_sn'                  => $bookingSn,
+            'order_status'              => $bookingStatus,
+            'shipping_carrier'          => $shippingCarrier,
+            'checkout_shipping_carrier' => trim((string) ($booking['checkout_shipping_carrier'] ?? '')) ?: 'Pengiriman Kilat',
+            'tracking_number'           => $trackingNumber,
+            'buyer_username'            => $buyerLabel,
+            'payment_method'            => 'Reservasi Kilat (Shopee)',
+            'total_amount'              => (float) ($booking['total_amount'] ?? 0),
+        ]);
     }
 
     /**

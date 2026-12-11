@@ -46,6 +46,7 @@ export type ShopeeOrderStatus =
   | 'SHIPPED'
   | 'TO_CONFIRM_RECEIVE'
   | 'COMPLETED'
+  | 'MATCHED'
   | 'IN_CANCEL'
   | 'CANCELLED'
   | 'TO_RETURN'
@@ -83,7 +84,10 @@ export interface ShopeePackageItem {
 export interface ShopeeOrderRecord {
   id: number;
   shopee_account_id: number;
+  record_type?: 'order' | 'booking' | string | null;
   order_sn: string;
+  booking_sn?: string | null;
+  matched_order_sn?: string | null;
   package_number: string | null;
   order_status: ShopeeOrderStatus;
   logistics_status: string | null;

@@ -57,9 +57,10 @@ class ShopeeWebhookController extends Controller
 
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
         $orderSn = trim((string) ($data['ordersn'] ?? $data['order_sn'] ?? ''));
+        $bookingSn = trim((string) ($data['booking_sn'] ?? ''));
         $itemId = isset($data['item_id']) && is_numeric($data['item_id']) ? (int) $data['item_id'] : 0;
 
-        if ($code === 0 || ($orderSn === '' && $itemId <= 0)) {
+        if ($code === 0 || ($orderSn === '' && $bookingSn === '' && $itemId <= 0)) {
             return response()->json([
                 'status'  => 'ok',
                 'code'    => $code,
@@ -67,6 +68,47 @@ class ShopeeWebhookController extends Controller
                     ? 'Shopee webhook ping acknowledged.'
                     : 'Shopee webhook event acknowledged.',
             ], 200);
+        }
+
+        if ($orderSn === '' && $bookingSn !== '') {
+            $bookingLock = Cache::lock("shopee_webhook_booking_{$verifiedAccount->id}_{$bookingSn}", 10);
+            if (! $bookingLock->get()) {
+                return response()->json([
+                    'status'     => 'accepted',
+                    'debounced'  => true,
+                    'booking_sn' => $bookingSn,
+                    'code'       => $code,
+                    'message'    => 'Webhook reservasi kilat sedang diproses dalam jeda debounce.',
+                ], 200);
+            }
+
+            try {
+                $stats = $this->orderService->refreshBookingBySnList($verifiedAccount, [$bookingSn], true);
+
+                return response()->json([
+                    'status'     => 'ok',
+                    'booking_sn' => $bookingSn,
+                    'code'       => $code,
+                    'refreshed'  => true,
+                    'stats'      => $stats,
+                    'message'    => "Reservasi Kilat {$bookingSn} berhasil disegarkan secara read-only.",
+                ], 200);
+            } catch (\Throwable $e) {
+                Log::warning("ShopeeWebhookController booking refresh failed ({$bookingSn}): " . $e->getMessage(), [
+                    'account_id' => $verifiedAccount->id,
+                    'code'       => $code,
+                ]);
+
+                return response()->json([
+                    'status'     => 'accepted',
+                    'booking_sn' => $bookingSn,
+                    'code'       => $code,
+                    'refreshed'  => false,
+                    'message'    => 'Webhook reservasi diterima; sinkronisasi tertunda karena kendala sementara.',
+                ], 200);
+            } finally {
+                $bookingLock->release();
+            }
         }
 
         if ($orderSn === '' && $itemId > 0) {

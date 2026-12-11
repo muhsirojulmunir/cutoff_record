@@ -925,7 +925,7 @@ class ShopeeOrderController extends Controller
     {
         if (! app()->runningUnitTests()) {
             try {
-                $cached = Cache::store('file')->get('shopee_orders_light_cols_v2');
+                $cached = Cache::store('file')->get('shopee_orders_light_cols_v3');
                 if (is_array($cached) && ! empty($cached)) {
                     return $cached;
                 }
@@ -939,7 +939,7 @@ class ShopeeOrderController extends Controller
             if (! empty($cols)) {
                 if (! app()->runningUnitTests()) {
                     try {
-                        Cache::store('file')->put('shopee_orders_light_cols_v2', $cols, 3600);
+                        Cache::store('file')->put('shopee_orders_light_cols_v3', $cols, 3600);
                     } catch (\Throwable) {
                         // Abaikan gagal tulis file cache
                     }
@@ -1485,7 +1485,7 @@ class ShopeeOrderController extends Controller
                 'UNPAID'                                  => 'Belum Bayar',
                 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP' => 'Perlu Dikirim',
                 'SHIPPED'                                 => 'Dikirim',
-                'TO_CONFIRM_RECEIVE', 'COMPLETED'          => 'Selesai',
+                'TO_CONFIRM_RECEIVE', 'COMPLETED', 'MATCHED' => 'Selesai',
                 'IN_CANCEL', 'CANCELLED'                  => 'Batal',
                 'TO_RETURN'                               => 'Pengembalian',
                 default                                   => (string) $order->order_status,
