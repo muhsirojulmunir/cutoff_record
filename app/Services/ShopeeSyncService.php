@@ -685,10 +685,7 @@ class ShopeeSyncService
                     $orderForCalc['item_list'] = $items;
                 }
                 if ($isBooking) {
-                    $calc = [
-                        'est_net_income' => 0.0,
-                        'breakdown'      => CutOffOrder::buildFinancialBreakdown($items, 0.0, 0.79, 0.0, $isOrderCancelled),
-                    ];
+                    $calc = $this->calculateBookingNetIncome($account, $items, $isOrderCancelled);
                 } else {
                     $calc = $this->calculateNetIncome($orderForCalc, $escrowIncome, $isOrderCancelled);
                 }
@@ -824,6 +821,9 @@ class ShopeeSyncService
                         'package_count'          => $payload['package_count'],
                     ];
 
+                    if ($isBooking) {
+                        $updateData['buyer_username'] = $buyerUsernamePayload;
+                    }
                     if ($shipByDate) {
                         $updateData['ship_by_date'] = $shipByDate;
                     }
@@ -1383,10 +1383,7 @@ class ShopeeSyncService
             $trackingNumber = trim((string) $packageList[0]['tracking_number']);
         }
 
-        $recipient = is_array($booking['recipient_address'] ?? null) ? $booking['recipient_address'] : null;
-        $buyerLabel = ! empty($recipient['name'])
-            ? trim((string) $recipient['name'])
-            : ($matchedOrderSn !== '' ? "Reservasi -> {$matchedOrderSn}" : 'Reservasi Kilat Shopee');
+        $buyerLabel = $matchedOrderSn !== '' ? "Reservasi -> {$matchedOrderSn}" : 'Reservasi Kilat Shopee';
 
         return array_merge($booking, [
             '_is_booking'               => true,
@@ -1402,6 +1399,86 @@ class ShopeeSyncService
             'payment_method'            => 'Reservasi Kilat (Shopee)',
             'total_amount'              => (float) ($booking['total_amount'] ?? 0),
         ]);
+    }
+
+    /**
+     * Hitung Est. Bersih reservasi Pengiriman Kilat menggunakan harga katalog ShopeeProduct / Product × 79%
+     * agar tidak terbaca Rp 0 (batal) di spreadsheet Cut Off selama reservasi aktif.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array{est_net_income: float, breakdown: array<string, mixed>}
+     */
+    private function calculateBookingNetIncome(ShopeeAccount $account, array $items, bool $isCancelled): array
+    {
+        if ($isCancelled) {
+            return [
+                'est_net_income' => 0.0,
+                'breakdown'      => CutOffOrder::buildFinancialBreakdown($items, 0.0, 0.79, 0.0, true),
+            ];
+        }
+
+        $enrichedItems = [];
+        $subtotalOrder = 0.0;
+        $hasShopeeProducts = Schema::hasTable('shopee_products');
+        $hasProducts = Schema::hasTable('products');
+
+        foreach ($items as $it) {
+            if (! is_array($it)) {
+                continue;
+            }
+
+            $qty = max(1, (int) ($it['model_quantity_purchased'] ?? $it['quantity_purchased'] ?? $it['model_quantity'] ?? $it['quantity'] ?? 1));
+            $unitPrice = (float) ($it['model_discounted_price'] ?? $it['discounted_price'] ?? $it['model_original_price'] ?? $it['original_price'] ?? $it['price'] ?? 0);
+
+            if ($unitPrice <= 0 && $hasShopeeProducts) {
+                $itemId = ! empty($it['item_id']) ? (int) $it['item_id'] : 0;
+                $modelId = ! empty($it['model_id']) ? (int) $it['model_id'] : 0;
+                $sku = self::normalizeSku(isset($it['model_sku']) ? (string) $it['model_sku'] : null)
+                    ?? self::normalizeSku(isset($it['item_sku']) ? (string) $it['item_sku'] : null);
+
+                if ($itemId > 0 && $modelId > 0) {
+                    $unitPrice = (float) (\App\Models\ShopeeProduct::where('shopee_account_id', $account->id)
+                        ->where('item_id', $itemId)
+                        ->where('model_id', $modelId)
+                        ->value('price') ?? 0);
+                }
+                if ($unitPrice <= 0 && $itemId > 0) {
+                    $unitPrice = (float) (\App\Models\ShopeeProduct::where('shopee_account_id', $account->id)
+                        ->where('item_id', $itemId)
+                        ->where('price', '>', 0)
+                        ->value('price') ?? 0);
+                }
+                if ($unitPrice <= 0 && $sku !== null) {
+                    $unitPrice = (float) (\App\Models\ShopeeProduct::where('shopee_account_id', $account->id)
+                        ->where('sku', $sku)
+                        ->where('price', '>', 0)
+                        ->value('price') ?? 0);
+                }
+            }
+
+            if ($unitPrice <= 0 && $hasProducts) {
+                $sku = self::normalizeSku(isset($it['model_sku']) ? (string) $it['model_sku'] : null)
+                    ?? self::normalizeSku(isset($it['item_sku']) ? (string) $it['item_sku'] : null);
+                if ($sku !== null) {
+                    $unitPrice = (float) (\App\Models\Product::where('sku', $sku)->value('selling_price') ?? 0);
+                }
+            }
+
+            $itemSubtotal = round(max(0.0, $unitPrice) * $qty, 2);
+            $subtotalOrder += $itemSubtotal;
+
+            $enrichedItems[] = array_merge($it, [
+                'qty'      => $qty,
+                'subtotal' => $itemSubtotal,
+            ]);
+        }
+
+        $breakdown = CutOffOrder::buildFinancialBreakdown($enrichedItems, 0.0, 0.79, $subtotalOrder, false);
+
+        return [
+            'est_net_income' => (float) ($breakdown['est_net_income'] ?? 0.0),
+            'breakdown'      => $breakdown,
+        ];
     }
 
     /**
