@@ -12,14 +12,13 @@ const PETARUNG_CSS = `
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 52%, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.28) 54%, transparent 78%);
-  border-radius: 9999px;
-  filter: drop-shadow(0 16px 36px rgba(8, 32, 70, 0.16));
+  background: transparent;
+  filter: drop-shadow(0 8px 18px rgba(8, 32, 70, 0.14));
 }
 .petarung-svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .petarung-svg .anim-part { transform-box: fill-box; will-change: transform, opacity; }
 .petarung-svg .joint-pivot { transform-origin: 0 0; will-change: transform; }
-.petarung-svg .floor-shadow { transform-origin: 50% 50%; animation: prShadowFootwork 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.petarung-svg .floor-shadow { transform-origin: 50% 50%; animation: prShadowFootwork 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
 @keyframes prShadowFootwork {
   0%, 100% { transform: translateX(0px) scaleX(1); opacity: 0.24; }
   12% { transform: translateX(6px) scaleX(1.06); opacity: 0.28; }
@@ -28,8 +27,8 @@ const PETARUNG_CSS = `
   50%, 78% { transform: translateX(2px) scaleX(1.02); opacity: 0.25; }
   90% { transform: translateX(-2px) scaleX(0.98); opacity: 0.22; }
 }
-.petarung-svg .floor-ripple-1 { transform-origin: 50% 50%; animation: prFloorRipple1 2.8s ease-out infinite; }
-.petarung-svg .floor-ripple-2 { transform-origin: 50% 50%; animation: prFloorRipple2 2.8s ease-out infinite; }
+.petarung-svg .floor-ripple-1 { transform-origin: 50% 50%; animation: prFloorRipple1 1.8s ease-out infinite; }
+.petarung-svg .floor-ripple-2 { transform-origin: 50% 50%; animation: prFloorRipple2 1.8s ease-out infinite; }
 @keyframes prFloorRipple1 {
   0%, 8% { opacity: 0; transform: scale(0.4); }
   14% { opacity: 0.55; transform: scale(0.75); }
@@ -42,7 +41,7 @@ const PETARUNG_CSS = `
   62% { opacity: 0; transform: scale(1.38); }
   66%, 100% { opacity: 0; transform: scale(0.45); }
 }
-.petarung-svg .fighter-root { transform-origin: 50% 96%; animation: prFighterFootwork 2.8s cubic-bezier(0.37, 0, 0.22, 1) infinite; }
+.petarung-svg .fighter-root { transform-origin: 50% 96%; animation: prFighterFootwork 1.8s cubic-bezier(0.37, 0, 0.22, 1) infinite; }
 @keyframes prFighterFootwork {
   0%, 100% { transform: translate(0px, 0px) rotate(0deg); }
   10% { transform: translate(6px, 4px) rotate(1.2deg); }
@@ -53,7 +52,7 @@ const PETARUNG_CSS = `
   76% { transform: translate(1px, -1px) rotate(-0.4deg); }
   90% { transform: translate(-2px, 2px) rotate(0.5deg); }
 }
-.petarung-svg .torso-group { transform-origin: 50% 85%; animation: prTorsoDynamic 2.8s cubic-bezier(0.37, 0, 0.22, 1) infinite; }
+.petarung-svg .torso-group { transform-origin: 50% 85%; animation: prTorsoDynamic 1.8s cubic-bezier(0.37, 0, 0.22, 1) infinite; }
 @keyframes prTorsoDynamic {
   0%, 100% { transform: rotate(0deg) translateY(0px); }
   12% { transform: rotate(3.5deg) translateY(2px); }
@@ -62,8 +61,8 @@ const PETARUNG_CSS = `
   44%, 78% { transform: rotate(-1.5deg) translateY(-2px); }
   90% { transform: rotate(1deg) translateY(1px); }
 }
-.petarung-svg .leg-front { animation: prLegFrontFlex 2.8s ease-in-out infinite; }
-.petarung-svg .leg-back { animation: prLegBackFlex 2.8s ease-in-out infinite; }
+.petarung-svg .leg-front { animation: prLegFrontFlex 1.8s ease-in-out infinite; }
+.petarung-svg .leg-back { animation: prLegBackFlex 1.8s ease-in-out infinite; }
 @keyframes prLegFrontFlex {
   0%, 100% { transform: rotate(0deg); }
   12% { transform: rotate(-4deg) translateY(2px); }
@@ -78,8 +77,8 @@ const PETARUNG_CSS = `
   32% { transform: rotate(4deg); }
   44%, 78% { transform: rotate(1deg); }
 }
-.petarung-svg .lead-arm-upper { animation: prLeadArmUpperAnim 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .lead-arm-forearm { animation: prLeadArmForearmAnim 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.petarung-svg .lead-arm-upper { animation: prLeadArmUpperAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.petarung-svg .lead-arm-forearm { animation: prLeadArmForearmAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
 @keyframes prLeadArmUpperAnim {
   0%, 100% { transform: rotate(0deg); }
   10% { transform: rotate(-38deg) translate(6px, -4px); }
@@ -96,8 +95,8 @@ const PETARUNG_CSS = `
   42%, 80% { transform: rotate(-22deg); }
   92% { transform: rotate(-4deg); }
 }
-.petarung-svg .rear-arm-upper { animation: prRearArmUpperAnim 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .rear-arm-forearm { animation: prRearArmForearmAnim 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.petarung-svg .rear-arm-upper { animation: prRearArmUpperAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.petarung-svg .rear-arm-forearm { animation: prRearArmForearmAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
 @keyframes prRearArmUpperAnim {
   0%, 100% { transform: rotate(0deg); }
   12% { transform: rotate(12deg); }
@@ -118,7 +117,7 @@ const PETARUNG_CSS = `
   78% { transform: rotate(-22deg); }
   92% { transform: rotate(-4deg); }
 }
-.petarung-svg .head-group { transform-origin: 50% 88%; animation: prHeadDynamic 2.8s cubic-bezier(0.34, 1.4, 0.64, 1) infinite; }
+.petarung-svg .head-group { transform-origin: 50% 88%; animation: prHeadDynamic 1.8s cubic-bezier(0.34, 1.4, 0.64, 1) infinite; }
 @keyframes prHeadDynamic {
   0%, 100% { transform: rotate(0deg) translateY(0px); }
   12% { transform: rotate(4deg) translateY(1px); }
@@ -129,8 +128,8 @@ const PETARUNG_CSS = `
   76% { transform: rotate(-4deg) translateY(-2px); }
   90% { transform: rotate(1deg) translateY(0px); }
 }
-.petarung-svg .hair-tuft-front { transform-origin: 20% 80%; animation: prHairWindFront 1.4s ease-in-out infinite alternate; }
-.petarung-svg .hair-tuft-back { transform-origin: 85% 50%; animation: prHairWindBack 1.2s ease-in-out infinite alternate; }
+.petarung-svg .hair-tuft-front { transform-origin: 20% 80%; animation: prHairWindFront 0.9s ease-in-out infinite alternate; }
+.petarung-svg .hair-tuft-back { transform-origin: 85% 50%; animation: prHairWindBack 0.8s ease-in-out infinite alternate; }
 @keyframes prHairWindFront {
   0% { transform: rotate(-3deg) translateY(0px); }
   100% { transform: rotate(5deg) translateY(-1.5px); }
@@ -139,7 +138,7 @@ const PETARUNG_CSS = `
   0% { transform: rotate(4deg) scaleX(0.98); }
   100% { transform: rotate(-6deg) scaleX(1.04); }
 }
-.petarung-svg .tie-flutter { transform-origin: 50% 5%; animation: prTieDynamic 2.8s ease-in-out infinite; }
+.petarung-svg .tie-flutter { transform-origin: 50% 5%; animation: prTieDynamic 1.8s ease-in-out infinite; }
 @keyframes prTieDynamic {
   0%, 100% { transform: rotate(-6deg); }
   12% { transform: rotate(-16deg) scaleY(1.02); }
@@ -149,8 +148,8 @@ const PETARUNG_CSS = `
   62% { transform: rotate(-4deg); }
   78% { transform: rotate(6deg); }
 }
-.petarung-svg .eyelid-top { transform-origin: 50% 0%; animation: prNaturalBlink 3.6s ease-in-out infinite; }
-.petarung-svg .lash-closed { animation: prClosedLashOpacity 3.6s ease-in-out infinite; }
+.petarung-svg .eyelid-top { transform-origin: 50% 0%; animation: prNaturalBlink 2.4s ease-in-out infinite; }
+.petarung-svg .lash-closed { animation: prClosedLashOpacity 2.4s ease-in-out infinite; }
 @keyframes prNaturalBlink {
   0%, 46% { transform: scaleY(0.04); }
   48.5% { transform: scaleY(1.08); }
@@ -165,7 +164,7 @@ const PETARUNG_CSS = `
   90.5% { opacity: 1; }
   92.5%, 100% { opacity: 0; }
 }
-.petarung-svg .mouth-anim { transform-origin: 50% 25%; animation: prMouthTalkSync 2.8s ease-in-out infinite; }
+.petarung-svg .mouth-anim { transform-origin: 50% 25%; animation: prMouthTalkSync 1.8s ease-in-out infinite; }
 @keyframes prMouthTalkSync {
   0%, 38% { transform: scaleY(0.28) scaleX(0.92); }
   45% { transform: scaleY(1.18) scaleX(1.08); }
@@ -175,8 +174,8 @@ const PETARUNG_CSS = `
   82% { transform: scaleY(0.40) scaleX(0.95); }
   90%, 100% { transform: scaleY(0.28) scaleX(0.92); }
 }
-.petarung-svg .jab-swoosh-red { transform-origin: 10% 50%; animation: prJabSwoosh1 2.8s ease-out infinite; }
-.petarung-svg .jab-swoosh-navy { transform-origin: 10% 50%; animation: prJabSwoosh2 2.8s ease-out infinite; }
+.petarung-svg .jab-swoosh-red { transform-origin: 10% 50%; animation: prJabSwoosh1 1.8s ease-out infinite; }
+.petarung-svg .jab-swoosh-navy { transform-origin: 10% 50%; animation: prJabSwoosh2 1.8s ease-out infinite; }
 @keyframes prJabSwoosh1 {
   0%, 6% { opacity: 0; transform: translateX(-18px) scaleX(0.3); }
   11% { opacity: 0.95; transform: translateX(8px) scaleX(1.08); }
@@ -187,8 +186,8 @@ const PETARUNG_CSS = `
   31% { opacity: 0.92; transform: translateX(12px) scaleX(1.12); }
   39%, 100% { opacity: 0; transform: translateX(30px) scaleX(0.6); }
 }
-.petarung-svg .kinetic-arc-navy { stroke-dasharray: 190 420; animation: prKineticFlowNavy 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-.petarung-svg .kinetic-arc-red { stroke-dasharray: 140 420; animation: prKineticFlowRed 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.petarung-svg .kinetic-arc-navy { stroke-dasharray: 190 420; animation: prKineticFlowNavy 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.petarung-svg .kinetic-arc-red { stroke-dasharray: 140 420; animation: prKineticFlowRed 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
 @keyframes prKineticFlowNavy {
   0% { stroke-dashoffset: 380; opacity: 0.15; }
   35% { stroke-dashoffset: 120; opacity: 0.85; }
@@ -201,12 +200,12 @@ const PETARUNG_CSS = `
   75% { stroke-dashoffset: -160; opacity: 0.35; }
   100% { stroke-dashoffset: -240; opacity: 0.1; }
 }
-.petarung-svg .kinetic-word-tunggu { transform-origin: 0% 60%; animation: prKineticTunggu 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .kinetic-word-ya { transform-origin: 0% 60%; animation: prKineticYa 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .kinetic-underline { transform-origin: 0% 50%; animation: prKineticLine 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .sound-wave-1 { transform-origin: 0% 50%; animation: prSoundWave1 2.8s ease-out infinite; }
-.petarung-svg .sound-wave-2 { transform-origin: 0% 50%; animation: prSoundWave2 2.8s ease-out infinite; }
-.petarung-svg .sound-wave-3 { transform-origin: 0% 50%; animation: prSoundWave3 2.8s ease-out infinite; }
+.petarung-svg .kinetic-word-tunggu { transform-origin: 0% 60%; animation: prKineticTunggu 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.petarung-svg .kinetic-word-ya { transform-origin: 0% 60%; animation: prKineticYa 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.petarung-svg .kinetic-underline { transform-origin: 0% 50%; animation: prKineticLine 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.petarung-svg .sound-wave-1 { transform-origin: 0% 50%; animation: prSoundWave1 1.8s ease-out infinite; }
+.petarung-svg .sound-wave-2 { transform-origin: 0% 50%; animation: prSoundWave2 1.8s ease-out infinite; }
+.petarung-svg .sound-wave-3 { transform-origin: 0% 50%; animation: prSoundWave3 1.8s ease-out infinite; }
 @keyframes prKineticTunggu {
   0%, 40% { opacity: 0; transform: translate(-22px, 10px) scale(0.82) skewX(-6deg); }
   47% { opacity: 1; transform: translate(3px, -2px) scale(1.06) skewX(0deg); }
@@ -253,7 +252,7 @@ export function PetarungPreloader({ visible }: PetarungPreloaderProps) {
       role="status"
       aria-live="polite"
       aria-label="Memuat halaman..."
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/20 backdrop-blur-md p-4 select-none pointer-events-auto"
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/10 backdrop-blur-[3px] p-4 select-none pointer-events-auto"
     >
       <style>{PETARUNG_CSS}</style>
       <div className="petarung-stage">

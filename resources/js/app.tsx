@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import ErrorBoundary from './Components/ErrorBoundary';
 import { PetarungPreloader } from './Components/PetarungPreloader';
 
-const MIN_PRELOADER_MS = 650;
+const MIN_PRELOADER_MS = 1800;
 const SAFETY_TIMEOUT_MS = 12000;
 
 function emitMenuLoading(loading: boolean) {
