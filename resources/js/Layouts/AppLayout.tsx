@@ -6,6 +6,7 @@ import InstantOrderAlertBanner from '../Components/InstantOrderAlertBanner';
 import SideChatDock from '../Components/CustomerService/SideChatDock';
 import MobileBottomNav from '../Components/MobileBottomNav';
 import DirekturMobileNav from '../Components/DirekturMobileNav';
+import { MenuLoadingSkeleton } from '../Components/PetarungPreloader';
 import { PageProps } from '../Types';
 
 /** Key sessionStorage untuk menyimpan posisi scroll sidebar antar navigasi Inertia. */
@@ -463,6 +464,16 @@ export default function AppLayout({ children, headerRight }: Props) {
   }, [menuSearch, permissions, isSuperAdmin, isDirektur, user]);
 
   const noMenuFound = menuSearch.trim() !== '' && filteredSections.length === 0;
+  const [menuLoading, setMenuLoading] = useState(false);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ loading?: boolean }>).detail;
+      setMenuLoading(Boolean(detail?.loading));
+    };
+    window.addEventListener('app:menu-loading', handler);
+    return () => window.removeEventListener('app:menu-loading', handler);
+  }, []);
 
   function handleLogout() {
     router.post('/logout');
@@ -835,9 +846,13 @@ export default function AppLayout({ children, headerRight }: Props) {
         {/* Page content */}
         <main className={`flex-1 min-h-0 p-3 sm:p-6 lg:p-8 overflow-y-auto sidebar-scroll bg-slate-50 ${isKreatif || isDirektur ? 'pb-24 md:pb-8' : ''}`}>
           <InstantOrderAlertBanner initialSummary={instantOrders} enabled={canSeeInstantAlerts} />
-          <div key={currentPath} className={justLoggedIn ? 'anim-zoom-in anim-d2' : 'page-enter'}>
-            {children}
-          </div>
+          {menuLoading ? (
+            <MenuLoadingSkeleton />
+          ) : (
+            <div key={currentPath} className={justLoggedIn ? 'anim-zoom-in anim-d2' : 'page-enter'}>
+              {children}
+            </div>
+          )}
         </main>
       </div>
 
