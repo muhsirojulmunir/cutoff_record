@@ -8,239 +8,492 @@ const PETARUNG_CSS = `
 .petarung-stage {
   position: relative;
   width: min(95vw, 780px);
-  aspect-ratio: 680 / 460;
+  aspect-ratio: 720 / 460;
   display: flex;
   align-items: center;
   justify-content: center;
   background: transparent;
   filter: drop-shadow(0 8px 18px rgba(8, 32, 70, 0.14));
 }
-.petarung-svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.petarung-svg .anim-part { transform-box: fill-box; will-change: transform, opacity; }
-.petarung-svg .joint-pivot { transform-origin: 0 0; will-change: transform; }
-.petarung-svg .floor-shadow { transform-origin: 50% 50%; animation: prShadowFootwork 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-@keyframes prShadowFootwork {
-  0%, 100% { transform: translateX(0px) scaleX(1); opacity: 0.24; }
-  12% { transform: translateX(6px) scaleX(1.06); opacity: 0.28; }
-  24% { transform: translateX(-4px) scaleX(0.96); opacity: 0.20; }
-  36% { transform: translateX(8px) scaleX(1.08); opacity: 0.30; }
-  50%, 78% { transform: translateX(2px) scaleX(1.02); opacity: 0.25; }
-  90% { transform: translateX(-2px) scaleX(0.98); opacity: 0.22; }
+
+.petarung-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
 }
-.petarung-svg .floor-ripple-1 { transform-origin: 50% 50%; animation: prFloorRipple1 1.8s ease-out infinite; }
-.petarung-svg .floor-ripple-2 { transform-origin: 50% 50%; animation: prFloorRipple2 1.8s ease-out infinite; }
-@keyframes prFloorRipple1 {
-  0%, 8% { opacity: 0; transform: scale(0.4); }
-  14% { opacity: 0.55; transform: scale(0.75); }
-  30% { opacity: 0; transform: scale(1.32); }
-  34%, 100% { opacity: 0; transform: scale(0.4); }
+
+.petarung-svg .anim-part {
+  transform-box: fill-box;
+  will-change: transform, opacity;
 }
-@keyframes prFloorRipple2 {
-  0%, 34% { opacity: 0; transform: scale(0.45); }
-  42% { opacity: 0.6; transform: scale(0.8); }
-  62% { opacity: 0; transform: scale(1.38); }
-  66%, 100% { opacity: 0; transform: scale(0.45); }
+
+.petarung-svg .joint-pivot {
+  transform-origin: 0 0;
+  will-change: transform;
 }
-.petarung-svg .fighter-root { transform-origin: 50% 96%; animation: prFighterFootwork 1.8s cubic-bezier(0.37, 0, 0.22, 1) infinite; }
-@keyframes prFighterFootwork {
-  0%, 100% { transform: translate(0px, 0px) rotate(0deg); }
-  10% { transform: translate(6px, 4px) rotate(1.2deg); }
-  20% { transform: translate(-4px, -3px) rotate(-1deg); }
-  30% { transform: translate(8px, 3px) rotate(1.8deg); }
-  42% { transform: translate(2px, -2px) rotate(-0.8deg); }
-  56% { transform: translate(2px, 1px) rotate(0deg); }
-  76% { transform: translate(1px, -1px) rotate(-0.4deg); }
-  90% { transform: translate(-2px, 2px) rotate(0.5deg); }
+
+/* 1. Bayangan Lantai Sinkron dengan Pergeseran Bobot Tubuh (Siklus 1.8s) */
+.petarung-svg .ground-shadow {
+  transform-origin: 50% 50%;
+  animation: silatShadowShift 1.8s cubic-bezier(0.25, 1, 0.5, 1) infinite;
 }
-.petarung-svg .torso-group { transform-origin: 50% 85%; animation: prTorsoDynamic 1.8s cubic-bezier(0.37, 0, 0.22, 1) infinite; }
-@keyframes prTorsoDynamic {
-  0%, 100% { transform: rotate(0deg) translateY(0px); }
-  12% { transform: rotate(3.5deg) translateY(2px); }
-  22% { transform: rotate(-2deg) translateY(-1px); }
-  32% { transform: rotate(4.2deg) translateY(1px); }
-  44%, 78% { transform: rotate(-1.5deg) translateY(-2px); }
-  90% { transform: rotate(1deg) translateY(1px); }
+
+@keyframes silatShadowShift {
+  0%, 100% { transform: translateX(0px) scaleX(1); opacity: 0.16; }
+  18% { transform: translateX(-8px) scaleX(1.06); opacity: 0.22; }
+  36% { transform: translateX(22px) scaleX(1.12); opacity: 0.24; }
+  48% { transform: translateX(18px) scaleX(1.08); opacity: 0.21; }
+  84% { transform: translateX(14px) scaleX(1.04); opacity: 0.19; }
 }
-.petarung-svg .leg-front { animation: prLegFrontFlex 1.8s ease-in-out infinite; }
-.petarung-svg .leg-back { animation: prLegBackFlex 1.8s ease-in-out infinite; }
-@keyframes prLegFrontFlex {
+
+/* 2. Tubuh Utama: Pergeseran Bobot Kuda-Kuda & Dorongan Kaki Belakang */
+.petarung-svg .fighter-root {
+  transform-origin: 50% 96%;
+  animation: silatBodyDrive 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes silatBodyDrive {
+  0%, 100% { transform: translate(0px, 0px) scaleY(1); }
+  16% { transform: translate(-10px, 6px) scaleY(0.96); }
+  24% { transform: translate(-12px, 7px) scaleY(0.95); }
+  37% { transform: translate(22px, 2px) scaleY(0.99); }
+  43% { transform: translate(25px, 1px) scaleY(1); }
+  54% { transform: translate(18px, -2px) scaleY(1.02); }
+  82% { transform: translate(16px, 0px) scaleY(1); }
+  92% { transform: translate(4px, 1px) scaleY(0.99); }
+}
+
+/* 3. Rotasi Pinggul & Torso */
+.petarung-svg .torso-group {
+  transform-origin: 50% 88%;
+  animation: silatTorsoSnap 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes silatTorsoSnap {
+  0%, 100% { transform: rotate(-2deg); }
+  18% { transform: rotate(-10deg); }
+  25% { transform: rotate(-11deg); }
+  37% { transform: rotate(9deg); }
+  44% { transform: rotate(10deg); }
+  58% { transform: rotate(3deg); }
+  84% { transform: rotate(2deg); }
+}
+
+/* 4. Lengan Kanan (Near Arm): Chamber -> Pukulan Lurus Eksplosif */
+.petarung-svg .right-arm-upper {
+  animation: silatRightUpperPunch 1.8s cubic-bezier(0.18, 1, 0.32, 1) infinite;
+}
+
+.petarung-svg .right-arm-forearm {
+  animation: silatRightForearmPunch 1.8s cubic-bezier(0.18, 1, 0.32, 1) infinite;
+}
+
+@keyframes silatRightUpperPunch {
+  0%, 100% { transform: rotate(14deg); }
+  18% { transform: rotate(36deg); }
+  25% { transform: rotate(38deg); }
+  36% { transform: rotate(-76deg); }
+  45% { transform: rotate(-74deg); }
+  62% { transform: rotate(-64deg); }
+  84% { transform: rotate(-56deg); }
+  93% { transform: rotate(8deg); }
+}
+
+@keyframes silatRightForearmPunch {
+  0%, 100% { transform: rotate(-54deg); }
+  18% { transform: rotate(-88deg); }
+  25% { transform: rotate(-90deg); }
+  36% { transform: rotate(-12deg); }
+  45% { transform: rotate(-14deg); }
+  62% { transform: rotate(-22deg); }
+  84% { transform: rotate(-26deg); }
+  93% { transform: rotate(-50deg); }
+}
+
+/* 5. Lengan Kiri (Far Arm): Guard Depan -> Tarik ke Rusuk (Hikite) */
+.petarung-svg .left-arm-upper {
+  animation: silatLeftUpperHikite 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.petarung-svg .left-arm-forearm {
+  animation: silatLeftForearmHikite 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes silatLeftUpperHikite {
+  0%, 100% { transform: rotate(-24deg); }
+  18% { transform: rotate(-38deg); }
+  25% { transform: rotate(-40deg); }
+  36% { transform: rotate(24deg); }
+  48% { transform: rotate(22deg); }
+  82% { transform: rotate(18deg); }
+  93% { transform: rotate(-18deg); }
+}
+
+@keyframes silatLeftForearmHikite {
+  0%, 100% { transform: rotate(-32deg); }
+  18% { transform: rotate(-24deg); }
+  25% { transform: rotate(-22deg); }
+  36% { transform: rotate(-76deg); }
+  48% { transform: rotate(-72deg); }
+  82% { transform: rotate(-68deg); }
+  93% { transform: rotate(-36deg); }
+}
+
+/* 6. Biomekanika Kaki */
+.petarung-svg .leg-back {
+  animation: silatLegBackPush 1.8s ease-in-out infinite;
+}
+
+.petarung-svg .leg-front {
+  animation: silatLegFrontBrace 1.8s ease-in-out infinite;
+}
+
+@keyframes silatLegBackPush {
   0%, 100% { transform: rotate(0deg); }
-  12% { transform: rotate(-4deg) translateY(2px); }
-  22% { transform: rotate(2deg) translateY(-2px); }
-  32% { transform: rotate(-5deg) translateY(2px); }
-  44%, 78% { transform: rotate(-1.5deg) translateY(0px); }
+  20% { transform: rotate(-5deg); }
+  37% { transform: rotate(8deg); }
+  55% { transform: rotate(5deg); }
+  84% { transform: rotate(4deg); }
 }
-@keyframes prLegBackFlex {
+
+@keyframes silatLegFrontBrace {
   0%, 100% { transform: rotate(0deg); }
-  12% { transform: rotate(3deg); }
-  22% { transform: rotate(-2deg) translateY(-2px); }
-  32% { transform: rotate(4deg); }
-  44%, 78% { transform: rotate(1deg); }
-}
-.petarung-svg .lead-arm-upper { animation: prLeadArmUpperAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .lead-arm-forearm { animation: prLeadArmForearmAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-@keyframes prLeadArmUpperAnim {
-  0%, 100% { transform: rotate(0deg); }
-  10% { transform: rotate(-38deg) translate(6px, -4px); }
   20% { transform: rotate(4deg); }
-  30% { transform: rotate(-44deg) translate(9px, -6px); }
-  42%, 80% { transform: rotate(10deg) translate(-2px, 2px); }
-  92% { transform: rotate(2deg); }
+  37% { transform: rotate(-6deg); }
+  55% { transform: rotate(-4deg); }
+  84% { transform: rotate(-3deg); }
 }
-@keyframes prLeadArmForearmAnim {
-  0%, 100% { transform: rotate(0deg); }
-  10% { transform: rotate(44deg); }
-  20% { transform: rotate(-8deg); }
-  30% { transform: rotate(48deg); }
-  42%, 80% { transform: rotate(-22deg); }
-  92% { transform: rotate(-4deg); }
+
+/* 7. Kepala & Rambut */
+.petarung-svg .head-group {
+  transform-origin: 48% 88%;
+  animation: silatHeadAction 1.8s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
 }
-.petarung-svg .rear-arm-upper { animation: prRearArmUpperAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .rear-arm-forearm { animation: prRearArmForearmAnim 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-@keyframes prRearArmUpperAnim {
-  0%, 100% { transform: rotate(0deg); }
-  12% { transform: rotate(12deg); }
-  24% { transform: rotate(-8deg); }
-  34% { transform: rotate(14deg); }
-  46% { transform: rotate(-48deg) translate(4px, -6px); }
-  56% { transform: rotate(-56deg) translate(6px, -8px); }
-  68% { transform: rotate(-46deg) translate(4px, -5px); }
-  80% { transform: rotate(-44deg) translate(3px, -4px); }
-  92% { transform: rotate(-6deg); }
-}
-@keyframes prRearArmForearmAnim {
-  0%, 100% { transform: rotate(0deg); }
-  12% { transform: rotate(-10deg); }
-  34% { transform: rotate(-12deg); }
-  46% { transform: rotate(-24deg); }
-  56% { transform: rotate(-30deg); }
-  78% { transform: rotate(-22deg); }
-  92% { transform: rotate(-4deg); }
-}
-.petarung-svg .head-group { transform-origin: 50% 88%; animation: prHeadDynamic 1.8s cubic-bezier(0.34, 1.4, 0.64, 1) infinite; }
-@keyframes prHeadDynamic {
+
+@keyframes silatHeadAction {
   0%, 100% { transform: rotate(0deg) translateY(0px); }
-  12% { transform: rotate(4deg) translateY(1px); }
-  22% { transform: rotate(-2deg) translateY(-1px); }
-  32% { transform: rotate(5deg) translateY(1px); }
-  45% { transform: rotate(-5deg) translateY(-3px); }
-  58% { transform: rotate(-7deg) translateY(-4px); }
-  76% { transform: rotate(-4deg) translateY(-2px); }
-  90% { transform: rotate(1deg) translateY(0px); }
+  18% { transform: rotate(-4deg) translateY(2px); }
+  36% { transform: rotate(5deg) translateY(-1px); }
+  48% { transform: rotate(-2deg) translateY(-3px); }
+  62% { transform: rotate(3deg) translateY(-2px); }
+  84% { transform: rotate(1deg) translateY(0px); }
 }
-.petarung-svg .hair-tuft-front { transform-origin: 20% 80%; animation: prHairWindFront 0.9s ease-in-out infinite alternate; }
-.petarung-svg .hair-tuft-back { transform-origin: 85% 50%; animation: prHairWindBack 0.8s ease-in-out infinite alternate; }
-@keyframes prHairWindFront {
-  0% { transform: rotate(-3deg) translateY(0px); }
-  100% { transform: rotate(5deg) translateY(-1.5px); }
+
+.petarung-svg .hair-bounce {
+  transform-origin: 48% 72%;
+  animation: silatHairFollowThrough 1.8s cubic-bezier(0.25, 1, 0.5, 1) infinite;
 }
-@keyframes prHairWindBack {
-  0% { transform: rotate(4deg) scaleX(0.98); }
-  100% { transform: rotate(-6deg) scaleX(1.04); }
+
+.petarung-svg .hair-bangs-sway {
+  transform-origin: 35% 15%;
+  animation: silatBangsSway 1.8s cubic-bezier(0.25, 1, 0.5, 1) infinite;
 }
-.petarung-svg .tie-flutter { transform-origin: 50% 5%; animation: prTieDynamic 1.8s ease-in-out infinite; }
-@keyframes prTieDynamic {
+
+@keyframes silatHairFollowThrough {
+  0%, 100% { transform: rotate(0deg) translateY(0px); }
+  18% { transform: rotate(-2deg) translateY(1px); }
+  35% { transform: rotate(-4.5deg) translateY(-1px); }
+  44% { transform: rotate(2.5deg) translateY(1.2px); }
+  56% { transform: rotate(-1.2deg) translateY(-1.2px); }
+  76% { transform: rotate(0.8deg) translateY(0.4px); }
+}
+
+@keyframes silatBangsSway {
+  0%, 100% { transform: rotate(0deg) translateX(0px); }
+  20% { transform: rotate(-1.5deg) translateX(-0.8px); }
+  36% { transform: rotate(-5.5deg) translateX(-2px); }
+  45% { transform: rotate(3.2deg) translateX(1.2px); }
+  58% { transform: rotate(-1.5deg) translateX(-0.5px); }
+  78% { transform: rotate(1deg) translateX(0.3px); }
+}
+
+/* Alis Berubah Ekspresi */
+.petarung-svg .eyebrow-left {
+  transform-origin: 50% 50%;
+  animation: silatBrowLeftExpr 1.8s ease-in-out infinite;
+}
+
+.petarung-svg .eyebrow-right {
+  transform-origin: 50% 50%;
+  animation: silatBrowRightExpr 1.8s ease-in-out infinite;
+}
+
+@keyframes silatBrowLeftExpr {
+  0%, 12% { transform: translateY(0px) rotate(0deg); }
+  22%, 40% { transform: translateY(2px) rotate(10deg); }
+  48%, 84% { transform: translateY(-2.5px) rotate(-6deg); }
+  94%, 100% { transform: translateY(0px) rotate(0deg); }
+}
+
+@keyframes silatBrowRightExpr {
+  0%, 12% { transform: translateY(0px) rotate(0deg); }
+  22%, 40% { transform: translateY(2px) rotate(-10deg); }
+  48%, 84% { transform: translateY(-2.5px) rotate(6deg); }
+  94%, 100% { transform: translateY(0px) rotate(0deg); }
+}
+
+/* 8. Kedipan Mata Realistis */
+.petarung-svg .eyelid-upper {
+  transform-origin: 50% 0%;
+  animation: silatNaturalBlink 2.4s ease-in-out infinite;
+}
+
+.petarung-svg .eyelash-closed {
+  animation: silatClosedLashFade 2.4s ease-in-out infinite;
+}
+
+@keyframes silatNaturalBlink {
+  0%, 44% { transform: scaleY(0.04); }
+  46.5% { transform: scaleY(1.08); }
+  49.5%, 86% { transform: scaleY(0.04); }
+  88.5% { transform: scaleY(1.08); }
+  91% { transform: scaleY(0.04); }
+  93.5% { transform: scaleY(1.08); }
+  96.5%, 100% { transform: scaleY(0.04); }
+}
+
+@keyframes silatClosedLashFade {
+  0%, 45% { opacity: 0; }
+  46.5% { opacity: 1; }
+  48.5%, 87% { opacity: 0; }
+  88.5% { opacity: 1; }
+  90.2%, 92% { opacity: 0; }
+  93.5% { opacity: 1; }
+  95.5%, 100% { opacity: 0; }
+}
+
+/* 9. Mulut Berteriak Sinkron dengan "Tunggu ya!" */
+.petarung-svg .mouth-anim {
+  transform-origin: 50% 25%;
+  animation: silatMouthShout 1.8s ease-in-out infinite;
+}
+
+@keyframes silatMouthShout {
+  0%, 34% { transform: scaleY(0.28) scaleX(0.88); }
+  41% { transform: scaleY(0.85) scaleX(0.95); }
+  48% { transform: scaleY(1.22) scaleX(1.08); }
+  56% { transform: scaleY(0.68) scaleX(0.96); }
+  64% { transform: scaleY(1.28) scaleX(1.12); }
+  76% { transform: scaleY(1.06) scaleX(1.05); }
+  86% { transform: scaleY(0.42) scaleX(0.92); }
+  94%, 100% { transform: scaleY(0.28) scaleX(0.88); }
+}
+
+/* 10. Ujung Sabuk Silat Putih Berkibar */
+.petarung-svg .belt-tail-left {
+  transform-origin: 72% 8%;
+  animation: silatBeltWaveLeft 1.8s ease-in-out infinite;
+}
+
+.petarung-svg .belt-tail-right {
+  transform-origin: 12% 18%;
+  animation: silatBeltWaveRight 1.8s ease-in-out infinite;
+}
+
+@keyframes silatBeltWaveLeft {
+  0%, 100% { transform: rotate(4deg); }
+  20% { transform: rotate(-10deg); }
+  38% { transform: rotate(26deg); }
+  56% { transform: rotate(-6deg); }
+  82% { transform: rotate(8deg); }
+}
+
+@keyframes silatBeltWaveRight {
   0%, 100% { transform: rotate(-6deg); }
-  12% { transform: rotate(-16deg) scaleY(1.02); }
-  22% { transform: rotate(4deg); }
-  32% { transform: rotate(-18deg) scaleY(1.03); }
-  48% { transform: rotate(8deg); }
-  62% { transform: rotate(-4deg); }
-  78% { transform: rotate(6deg); }
+  20% { transform: rotate(12deg); }
+  38% { transform: rotate(-28deg); }
+  56% { transform: rotate(6deg); }
+  82% { transform: rotate(-8deg); }
 }
-.petarung-svg .eyelid-top { transform-origin: 50% 0%; animation: prNaturalBlink 2.4s ease-in-out infinite; }
-.petarung-svg .lash-closed { animation: prClosedLashOpacity 2.4s ease-in-out infinite; }
-@keyframes prNaturalBlink {
-  0%, 46% { transform: scaleY(0.04); }
-  48.5% { transform: scaleY(1.08); }
-  51.5%, 88% { transform: scaleY(0.04); }
-  90.5% { transform: scaleY(1.08); }
-  93.5%, 100% { transform: scaleY(0.04); }
+
+/* 11. Kepulan Debu Kaki Belakang */
+.petarung-svg .foot-dust {
+  transform-origin: 80% 80%;
+  animation: silatDustKick 1.8s ease-out infinite;
 }
-@keyframes prClosedLashOpacity {
-  0%, 47% { opacity: 0; }
-  48.5% { opacity: 1; }
-  50.5%, 89% { opacity: 0; }
-  90.5% { opacity: 1; }
-  92.5%, 100% { opacity: 0; }
+
+@keyframes silatDustKick {
+  0%, 28% { opacity: 0; transform: translate(8px, 4px) scale(0.35); }
+  36% { opacity: 0.85; transform: translate(-8px, -2px) scale(1.05); }
+  50%, 100% { opacity: 0; transform: translate(-24px, -10px) scale(1.3); }
 }
-.petarung-svg .mouth-anim { transform-origin: 50% 25%; animation: prMouthTalkSync 1.8s ease-in-out infinite; }
-@keyframes prMouthTalkSync {
-  0%, 38% { transform: scaleY(0.28) scaleX(0.92); }
-  45% { transform: scaleY(1.18) scaleX(1.08); }
-  52% { transform: scaleY(0.68) scaleX(0.96); }
-  59% { transform: scaleY(1.28) scaleX(1.12); }
-  72% { transform: scaleY(1.06) scaleX(1.04); }
-  82% { transform: scaleY(0.40) scaleX(0.95); }
-  90%, 100% { transform: scaleY(0.28) scaleX(0.92); }
+
+/* 12. Efek Lintasan Pukulan & Gelombang Kejut Benturan */
+.petarung-svg .punch-swoosh {
+  stroke-dasharray: 140;
+  stroke-dashoffset: 140;
+  animation: silatPunchSwooshAnim 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
-.petarung-svg .jab-swoosh-red { transform-origin: 10% 50%; animation: prJabSwoosh1 1.8s ease-out infinite; }
-.petarung-svg .jab-swoosh-navy { transform-origin: 10% 50%; animation: prJabSwoosh2 1.8s ease-out infinite; }
-@keyframes prJabSwoosh1 {
-  0%, 6% { opacity: 0; transform: translateX(-18px) scaleX(0.3); }
-  11% { opacity: 0.95; transform: translateX(8px) scaleX(1.08); }
-  19%, 100% { opacity: 0; transform: translateX(26px) scaleX(0.6); }
+
+@keyframes silatPunchSwooshAnim {
+  0%, 27% { stroke-dashoffset: 140; opacity: 0; }
+  35% { stroke-dashoffset: 0; opacity: 0.9; }
+  44%, 100% { stroke-dashoffset: -140; opacity: 0; }
 }
-@keyframes prJabSwoosh2 {
-  0%, 26% { opacity: 0; transform: translateX(-18px) scaleX(0.3); }
-  31% { opacity: 0.92; transform: translateX(12px) scaleX(1.12); }
-  39%, 100% { opacity: 0; transform: translateX(30px) scaleX(0.6); }
+
+.petarung-svg .impact-ring {
+  transform-origin: 50% 50%;
+  animation: silatImpactRingPop 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
-.petarung-svg .kinetic-arc-navy { stroke-dasharray: 190 420; animation: prKineticFlowNavy 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-.petarung-svg .kinetic-arc-red { stroke-dasharray: 140 420; animation: prKineticFlowRed 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
-@keyframes prKineticFlowNavy {
-  0% { stroke-dashoffset: 380; opacity: 0.15; }
-  35% { stroke-dashoffset: 120; opacity: 0.85; }
-  70% { stroke-dashoffset: -120; opacity: 0.45; }
-  100% { stroke-dashoffset: -230; opacity: 0.15; }
+
+.petarung-svg .impact-flash {
+  transform-origin: 50% 50%;
+  animation: silatImpactFlashPop 1.8s ease-out infinite;
 }
-@keyframes prKineticFlowRed {
-  0% { stroke-dashoffset: 320; opacity: 0.1; }
-  40% { stroke-dashoffset: 60; opacity: 0.9; }
-  75% { stroke-dashoffset: -160; opacity: 0.35; }
-  100% { stroke-dashoffset: -240; opacity: 0.1; }
+
+@keyframes silatImpactRingPop {
+  0%, 35% { opacity: 0; transform: scale(0.2); stroke-width: 6; }
+  39% { opacity: 0.9; transform: scale(0.75); stroke-width: 4; }
+  52%, 100% { opacity: 0; transform: scale(1.55); stroke-width: 0.8; }
 }
-.petarung-svg .kinetic-word-tunggu { transform-origin: 0% 60%; animation: prKineticTunggu 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .kinetic-word-ya { transform-origin: 0% 60%; animation: prKineticYa 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .kinetic-underline { transform-origin: 0% 50%; animation: prKineticLine 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
-.petarung-svg .sound-wave-1 { transform-origin: 0% 50%; animation: prSoundWave1 1.8s ease-out infinite; }
-.petarung-svg .sound-wave-2 { transform-origin: 0% 50%; animation: prSoundWave2 1.8s ease-out infinite; }
-.petarung-svg .sound-wave-3 { transform-origin: 0% 50%; animation: prSoundWave3 1.8s ease-out infinite; }
-@keyframes prKineticTunggu {
-  0%, 40% { opacity: 0; transform: translate(-22px, 10px) scale(0.82) skewX(-6deg); }
-  47% { opacity: 1; transform: translate(3px, -2px) scale(1.06) skewX(0deg); }
-  53%, 79% { opacity: 1; transform: translate(0px, 0px) scale(1) skewX(0deg); }
-  88%, 100% { opacity: 0; transform: translate(12px, -6px) scale(0.92); }
+
+@keyframes silatImpactFlashPop {
+  0%, 35% { opacity: 0; transform: scale(0.3) rotate(0deg); }
+  38.5% { opacity: 1; transform: scale(1.15) rotate(12deg); }
+  45%, 100% { opacity: 0; transform: scale(1.4) rotate(24deg); }
 }
-@keyframes prKineticYa {
-  0%, 46% { opacity: 0; transform: translate(-16px, 12px) scale(0.76) rotate(-5deg); }
-  54% { opacity: 1; transform: translate(4px, -3px) scale(1.12) rotate(2deg); }
-  60%, 79% { opacity: 1; transform: translate(0px, 0px) scale(1) rotate(0deg); }
-  88%, 100% { opacity: 0; transform: translate(14px, -6px) scale(0.92); }
+
+/* 13. Papan Kayu Pecah Dua & Serpihan Terbang */
+.petarung-svg .board-top-half {
+  transform-origin: 50% 100%;
+  animation: silatBoardBreakTop 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
-@keyframes prKineticLine {
-  0%, 43% { opacity: 0; transform: scaleX(0); }
-  54% { opacity: 1; transform: scaleX(1.04); }
-  60%, 79% { opacity: 1; transform: scaleX(1); }
-  88%, 100% { opacity: 0; transform: scaleX(0.3) translateX(40px); }
+
+.petarung-svg .board-bottom-half {
+  transform-origin: 50% 0%;
+  animation: silatBoardBreakBottom 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
-@keyframes prSoundWave1 {
-  0%, 42% { opacity: 0; transform: scale(0.5); }
-  48% { opacity: 1; transform: scale(1.08); }
-  60% { opacity: 0.85; transform: scale(1); }
-  82%, 100% { opacity: 0; transform: scale(1.15); }
+
+@keyframes silatBoardBreakTop {
+  0% { opacity: 0; transform: translate(30px, 0px) rotate(0deg); }
+  12%, 37% { opacity: 1; transform: translate(0px, 0px) rotate(0deg); }
+  39% { opacity: 1; transform: translate(4px, -2px) rotate(3deg); }
+  62% { opacity: 0.9; transform: translate(110px, -85px) rotate(68deg); }
+  74%, 90% { opacity: 0; transform: translate(145px, -110px) rotate(95deg); }
+  91% { opacity: 0; transform: translate(30px, 0px) rotate(0deg); }
+  100% { opacity: 0; transform: translate(30px, 0px) rotate(0deg); }
 }
-@keyframes prSoundWave2 {
+
+@keyframes silatBoardBreakBottom {
+  0% { opacity: 0; transform: translate(30px, 0px) rotate(0deg); }
+  12%, 37% { opacity: 1; transform: translate(0px, 0px) rotate(0deg); }
+  39% { opacity: 1; transform: translate(4px, 2px) rotate(-3deg); }
+  62% { opacity: 0.9; transform: translate(102px, 92px) rotate(-72deg); }
+  74%, 90% { opacity: 0; transform: translate(135px, 125px) rotate(-102deg); }
+  91% { opacity: 0; transform: translate(30px, 0px) rotate(0deg); }
+  100% { opacity: 0; transform: translate(30px, 0px) rotate(0deg); }
+}
+
+.petarung-svg .board-crack {
+  animation: silatCrackFlash 1.8s linear infinite;
+}
+
+@keyframes silatCrackFlash {
+  0%, 35.5% { opacity: 0; }
+  37.5%, 41% { opacity: 1; }
+  43%, 100% { opacity: 0; }
+}
+
+.petarung-svg .splinter-1 { animation: silatSplinterFly1 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.petarung-svg .splinter-2 { animation: silatSplinterFly2 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.petarung-svg .splinter-3 { animation: silatSplinterFly3 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.petarung-svg .splinter-4 { animation: silatSplinterFly4 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.petarung-svg .splinter-5 { animation: silatSplinterFly5 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.petarung-svg .splinter-6 { animation: silatSplinterFly6 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+
+@keyframes silatSplinterFly1 {
+  0%, 36% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.6); }
+  40% { opacity: 1; transform: translate(18px, -16px) rotate(35deg) scale(1); }
+  66% { opacity: 0; transform: translate(128px, -64px) rotate(190deg) scale(0.7); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+
+@keyframes silatSplinterFly2 {
+  0%, 36% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.6); }
+  40% { opacity: 1; transform: translate(22px, 10px) rotate(-40deg) scale(1); }
+  68% { opacity: 0; transform: translate(136px, 52px) rotate(-210deg) scale(0.7); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+
+@keyframes silatSplinterFly3 {
+  0%, 36% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.5); }
+  40% { opacity: 1; transform: translate(10px, -28px) rotate(60deg) scale(1); }
+  64% { opacity: 0; transform: translate(78px, -96px) rotate(240deg) scale(0.6); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+
+@keyframes silatSplinterFly4 {
+  0%, 36% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.5); }
+  40% { opacity: 1; transform: translate(14px, 24px) rotate(-55deg) scale(1); }
+  66% { opacity: 0; transform: translate(86px, 104px) rotate(-230deg) scale(0.6); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+
+@keyframes silatSplinterFly5 {
+  0%, 36% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.6); }
+  40% { opacity: 1; transform: translate(28px, -4px) rotate(25deg) scale(1); }
+  64% { opacity: 0; transform: translate(152px, -12px) rotate(170deg) scale(0.6); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+
+@keyframes silatSplinterFly6 {
+  0%, 36% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.5); }
+  40% { opacity: 1; transform: translate(-8px, -18px) rotate(-45deg) scale(0.95); }
+  60% { opacity: 0; transform: translate(-34px, -58px) rotate(-180deg) scale(0.5); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+
+/* 14. Tipografi Kinetik "Tunggu ya!" */
+.petarung-svg .shout-wrapper {
+  transform-origin: 10% 70%;
+  animation: silatShoutContainerPop 1.8s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+
+@keyframes silatShoutContainerPop {
+  0%, 42% { opacity: 0; transform: scale(0.45) translate(-16px, 14px) rotate(-5deg); }
+  50% { opacity: 1; transform: scale(1.08) translate(2px, -3px) rotate(1.5deg); }
+  58% { opacity: 1; transform: scale(0.98) translate(0px, 0px) rotate(-1deg); }
+  66% { opacity: 1; transform: scale(1.04) translate(2px, -2px) rotate(1deg); }
+  74%, 86% { opacity: 1; transform: scale(1) translate(0px, 0px) rotate(0deg); }
+  95%, 100% { opacity: 0; transform: scale(0.75) translate(-8px, 6px) rotate(-3deg); }
+}
+
+.petarung-svg .word-tunggu {
+  transform-origin: 50% 60%;
+  animation: silatWordTungguPop 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.petarung-svg .word-ya {
+  transform-origin: 50% 60%;
+  animation: silatWordYaPop 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes silatWordTungguPop {
+  0%, 44% { opacity: 0; transform: translateY(10px) scale(0.6); }
+  52% { opacity: 1; transform: translateY(-2px) scale(1.12); }
+  60%, 86% { opacity: 1; transform: translateY(0px) scale(1); }
+  95%, 100% { opacity: 0; transform: scale(0.8); }
+}
+
+@keyframes silatWordYaPop {
+  0%, 52% { opacity: 0; transform: translateY(12px) scale(0.5) rotate(-8deg); }
+  61% { opacity: 1; transform: translateY(-4px) scale(1.22) rotate(4deg); }
+  69%, 86% { opacity: 1; transform: translateY(0px) scale(1) rotate(0deg); }
+  95%, 100% { opacity: 0; transform: scale(0.8); }
+}
+
+.petarung-svg .shout-waves {
+  transform-origin: 0% 50%;
+  animation: silatWavePulse 1.8s ease-out infinite;
+}
+
+@keyframes silatWavePulse {
   0%, 45% { opacity: 0; transform: scale(0.5); }
-  52% { opacity: 0.95; transform: scale(1.1); }
-  64% { opacity: 0.75; transform: scale(1); }
-  84%, 100% { opacity: 0; transform: scale(1.2); }
-}
-@keyframes prSoundWave3 {
-  0%, 48% { opacity: 0; transform: scale(0.5); }
-  56% { opacity: 0.85; transform: scale(1.12); }
-  68% { opacity: 0.6; transform: scale(1); }
-  86%, 100% { opacity: 0; transform: scale(1.25); }
+  54% { opacity: 1; transform: scale(1.08); }
+  66% { opacity: 0.9; transform: scale(1.15); }
+  84% { opacity: 0.7; transform: scale(1.02); }
+  94%, 100% { opacity: 0; transform: scale(1.25); }
 }
 `;
 
@@ -249,243 +502,417 @@ export function PetarungPreloader({ visible }: PetarungPreloaderProps) {
 
   return (
     <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/10 backdrop-blur-[3px] p-4 select-none pointer-events-auto"
       role="status"
       aria-live="polite"
       aria-label="Memuat halaman..."
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/10 backdrop-blur-[3px] p-4 select-none pointer-events-auto"
     >
       <style>{PETARUNG_CSS}</style>
       <div className="petarung-stage">
         <svg
           className="petarung-svg"
-          viewBox="0 0 680 460"
+          viewBox="0 0 720 460"
           xmlns="http://www.w3.org/2000/svg"
           role="img"
-          aria-label="Animasi Preloader Petarung Record"
+          aria-label="Petarung cilik Pencak Silat Record berambut rapi memecahkan papan kayu dan berteriak Tunggu ya!"
         >
           <defs>
-            <clipPath id="prEyeClipFar">
-              <ellipse cx="268" cy="146" rx="6.2" ry="8.2" />
-            </clipPath>
-            <clipPath id="prEyeClipNear">
-              <ellipse cx="239" cy="147" rx="7.6" ry="8.8" />
-            </clipPath>
-            <radialGradient id="prSkinFace3D" cx="55%" cy="38%" r="62%">
-              <stop offset="0%" stopColor="#FFE4CD" />
-              <stop offset="62%" stopColor="#F6C19A" />
-              <stop offset="100%" stopColor="#DA986F" />
-            </radialGradient>
-            <linearGradient id="prSkinLimb3D" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#FFE0C6" />
-              <stop offset="60%" stopColor="#F3BA92" />
-              <stop offset="100%" stopColor="#D49066" />
+            <linearGradient id="silatNavyGrad" x1="12%" y1="0%" x2="88%" y2="100%">
+              <stop offset="0%" stopColor="#153566" />
+              <stop offset="50%" stopColor="#0B1F3A" />
+              <stop offset="100%" stopColor="#061226" />
             </linearGradient>
-            <linearGradient id="prHairVolumeGrad" x1="15%" y1="0%" x2="85%" y2="100%">
-              <stop offset="0%" stopColor="#2A3B58" />
-              <stop offset="42%" stopColor="#141F33" />
-              <stop offset="100%" stopColor="#090F1B" />
+
+            <linearGradient id="silatPantsGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#132E54" />
+              <stop offset="55%" stopColor="#0B1F3A" />
+              <stop offset="100%" stopColor="#061226" />
             </linearGradient>
-            <linearGradient id="prBlazerNavyGrad" x1="10%" y1="0%" x2="90%" y2="100%">
-              <stop offset="0%" stopColor="#183C78" />
-              <stop offset="45%" stopColor="#102A5C" />
-              <stop offset="100%" stopColor="#082046" />
-            </linearGradient>
-            <linearGradient id="prBlazerShadowGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#0D244D" />
-              <stop offset="100%" stopColor="#05142E" />
-            </linearGradient>
-            <linearGradient id="prPantsNavyGrad" x1="20%" y1="0%" x2="80%" y2="100%">
-              <stop offset="0%" stopColor="#13336B" />
-              <stop offset="55%" stopColor="#0B224A" />
-              <stop offset="100%" stopColor="#06142E" />
-            </linearGradient>
-            <linearGradient id="prShirtWhiteGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+
+            <linearGradient id="whiteTrimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="100%" stopColor="#E4ECF7" />
+              <stop offset="70%" stopColor="#F1F5F9" />
+              <stop offset="100%" stopColor="#E2E8F0" />
             </linearGradient>
-            <linearGradient id="prTieRecordGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#F21D2F" />
-              <stop offset="60%" stopColor="#CC0010" />
-              <stop offset="100%" stopColor="#8C000B" />
-            </linearGradient>
-            <linearGradient id="prSneakerNavyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#1A4182" />
-              <stop offset="60%" stopColor="#0B224A" />
-              <stop offset="100%" stopColor="#06142E" />
-            </linearGradient>
-            <radialGradient id="prFloorShadowSoft" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#082046" stopOpacity="0.65" />
-              <stop offset="65%" stopColor="#102A5C" stopOpacity="0.25" />
-              <stop offset="100%" stopColor="#102A5C" stopOpacity="0" />
+
+            <radialGradient id="skinHeadGrad" cx="38%" cy="30%" r="68%">
+              <stop offset="0%" stopColor="#FFE6D1" />
+              <stop offset="48%" stopColor="#F9C9A5" />
+              <stop offset="85%" stopColor="#E7A67E" />
+              <stop offset="100%" stopColor="#D48D64" />
             </radialGradient>
-            <linearGradient id="prSwooshRedGrad" x1="0%" y1="50%" x2="100%" y2="50%">
-              <stop offset="0%" stopColor="#E60012" stopOpacity="0" />
-              <stop offset="65%" stopColor="#E60012" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#FF3B4B" stopOpacity="0.95" />
+
+            <linearGradient id="hairBaseGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+              <stop offset="0%" stopColor="#273652" />
+              <stop offset="40%" stopColor="#182235" />
+              <stop offset="100%" stopColor="#0D1422" />
             </linearGradient>
-            <linearGradient id="prSwooshNavyGrad" x1="0%" y1="50%" x2="100%" y2="50%">
-              <stop offset="0%" stopColor="#082046" stopOpacity="0" />
-              <stop offset="65%" stopColor="#102A5C" stopOpacity="0.8" />
-              <stop offset="100%" stopColor="#1E4B94" stopOpacity="0.9" />
+
+            <linearGradient id="hairShadowGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#182235" />
+              <stop offset="100%" stopColor="#0D1422" />
             </linearGradient>
+
+            <linearGradient id="hairSheenGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#334666" stopOpacity="0" />
+              <stop offset="50%" stopColor="#4A638C" stopOpacity="0.65" />
+              <stop offset="100%" stopColor="#334666" stopOpacity="0" />
+            </linearGradient>
+
+            <linearGradient id="skinLimbGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FDD8BC" />
+              <stop offset="100%" stopColor="#E5A47C" />
+            </linearGradient>
+
+            <radialGradient id="irisGrad" cx="45%" cy="35%" r="60%">
+              <stop offset="0%" stopColor="#5C3A21" />
+              <stop offset="58%" stopColor="#2D1A10" />
+              <stop offset="100%" stopColor="#120A06" />
+            </radialGradient>
+
+            <linearGradient id="shoeNavyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#193C75" />
+              <stop offset="100%" stopColor="#081630" />
+            </linearGradient>
+
+            <linearGradient id="woodFaceGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#E5B982" />
+              <stop offset="50%" stopColor="#D4A064" />
+              <stop offset="100%" stopColor="#B88146" />
+            </linearGradient>
+
+            <linearGradient id="woodSideGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#9C6833" />
+              <stop offset="100%" stopColor="#7A4E22" />
+            </linearGradient>
+
+            <clipPath id="eyeClipLeft">
+              <ellipse cx="236" cy="144" rx="9" ry="11.2" />
+            </clipPath>
+            <clipPath id="eyeClipRight">
+              <ellipse cx="272" cy="143" rx="8.4" ry="10.8" />
+            </clipPath>
           </defs>
 
-          <ellipse className="anim-part floor-ripple-1" cx="242" cy="404" rx="108" ry="16" fill="none" stroke="#102A5C" strokeWidth="1.8" />
-          <ellipse className="anim-part floor-ripple-2" cx="242" cy="404" rx="116" ry="18" fill="none" stroke="#E60012" strokeWidth="1.6" />
-          <ellipse className="anim-part floor-shadow" cx="242" cy="404" rx="96" ry="14" fill="url(#prFloorShadowSoft)" />
+          <ellipse className="anim-part ground-shadow" cx="240" cy="404" rx="96" ry="13" fill="#0B1F3A" />
 
-          <path className="kinetic-arc-navy" d="M112 318 C92 220, 148 112, 260 88 C338 72, 384 114, 396 170" fill="none" stroke="#082046" strokeWidth="3" strokeLinecap="round" opacity="0.7" />
-          <path className="kinetic-arc-red" d="M128 346 C118 250, 174 148, 286 122 C356 106, 392 146, 398 198" fill="none" stroke="#E60012" strokeWidth="2.4" strokeLinecap="round" opacity="0.75" />
+          <g className="anim-part foot-dust" fill="#E2E8F0" stroke="#94A3B8" strokeWidth="1.4" strokeLinejoin="round">
+            <path d="M150 398 C142 398, 138 390, 145 386 C145 377, 158 374, 165 381 C172 378, 180 385, 176 393 C181 395, 179 398, 172 398 Z" />
+            <circle cx="132" cy="389" r="5" />
+          </g>
 
           <g className="anim-part fighter-root">
-            <g transform="translate(274, 212)">
-              <g className="joint-pivot lead-arm-upper">
-                <path d="M-4 -8 L38 14 L26 32 L-12 12 Z" fill="url(#prBlazerShadowGrad)" stroke="#06142E" strokeWidth="2" strokeLinejoin="round" />
-                <g transform="translate(30, 22)">
-                  <g className="joint-pivot lead-arm-forearm">
-                    <path d="M-2 -7 L8 -11 L13 3 L3 7 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.6" />
-                    <path d="M4 -8 L36 -20 L42 -5 L10 8 Z" fill="url(#prSkinLimb3D)" stroke="#06142E" strokeWidth="2" strokeLinejoin="round" />
-                    <path d="M26 -16 L35 -19 L40 -6 L31 -2 Z" fill="#082046" stroke="#06142E" strokeWidth="1.6" />
-                    <line x1="30" y1="-17" x2="35" y2="-4" stroke="#E60012" strokeWidth="2.4" />
-                    <ellipse cx="47" cy="-14" rx="12" ry="10.5" fill="url(#prSkinLimb3D)" stroke="#06142E" strokeWidth="2" />
-                    <path d="M42 -19 Q49 -21 54 -16 M43 -13 Q50 -14 54 -10" fill="none" stroke="#8C5332" strokeWidth="1.5" strokeLinecap="round" />
+            {/* 1. LENGAN KIRI */}
+            <g transform="translate(270, 212)">
+              <g className="joint-pivot left-arm-upper">
+                <path d="M-8 -8 L12 38 L32 30 L12 -13 Z" fill="url(#silatNavyGrad)" stroke="#061226" strokeWidth="2.1" strokeLinejoin="round" />
+                <g transform="translate(20, 34)">
+                  <g className="joint-pivot left-arm-forearm">
+                    <path d="M-9 -4 L10 -11 L14 -1 L-5 6 Z" fill="url(#whiteTrimGrad)" stroke="#061226" strokeWidth="1.9" strokeLinejoin="round" />
+                    <path d="M-2 2 L32 -12 L38 0 L4 14 Z" fill="url(#skinLimbGrad)" stroke="#061226" strokeWidth="2" strokeLinejoin="round" />
+                    <ellipse cx="41" cy="-9" rx="11" ry="9.5" fill="url(#skinLimbGrad)" stroke="#061226" strokeWidth="2" />
+                    <path d="M35 -13 Q41 -16 47 -11 M36 -7 Q42 -9 47 -5" fill="none" stroke="#8C5332" strokeWidth="1.5" strokeLinecap="round" />
                   </g>
                 </g>
               </g>
             </g>
 
-            <g transform="translate(212, 294)">
+            {/* 2. KAKI BELAKANG */}
+            <g transform="translate(216, 286)">
               <g className="joint-pivot leg-back">
-                <path d="M-12 0 L-36 78 L-8 82 L14 14 Z" fill="url(#prPantsNavyGrad)" stroke="#06142E" strokeWidth="2" strokeLinejoin="round" />
-                <path d="M-6 8 L-24 72" fill="none" stroke="#1E4B94" strokeWidth="1.8" opacity="0.45" strokeLinecap="round" />
-                <path d="M-33 77 L-36 89 L-12 91 L-11 80 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.8" />
-                <path d="M-37 87 L-42 98 C-43 104, -36 108, -22 108 L4 106 C10 105, 10 97, 2 92 L-12 87 Z" fill="url(#prSneakerNavyGrad)" stroke="#06142E" strokeWidth="2" strokeLinejoin="round" />
-                <path d="M-32 95 L-8 97" stroke="#E60012" strokeWidth="2.6" strokeLinecap="round" />
-                <path d="M-41 102 C-40 107, -33 108, -22 108 L4 106 C7 105, 8 103, 7 101 L-40 101 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.6" />
+                <path
+                  d="M-16 0 C-26 18, -33 36, -35 49 C-39 63, -41 74, -42 84 L-8 86 C-5 74, 0 60, 4 46 C8 32, 13 18, 16 4 Z"
+                  fill="url(#silatPantsGrad)"
+                  stroke="#061226"
+                  strokeWidth="2.1"
+                  strokeLinejoin="round"
+                />
+                <path d="M-14 8 C-21 22, -27 38, -29 48 C-32 60, -35 72, -37 80" fill="none" stroke="#1E4B94" strokeWidth="2" opacity="0.45" strokeLinecap="round" />
+                <path d="M-32 48 Q-20 53 -9 47 M-30 55 Q-19 59 -10 53" fill="none" stroke="#040D1F" strokeWidth="1.6" opacity="0.6" strokeLinecap="round" />
+                <path d="M-42 79 L-8 81 L-8 86 L-42 84 Z" fill="url(#whiteTrimGrad)" stroke="#061226" strokeWidth="1.6" strokeLinejoin="round" />
+                <path
+                  d="M-36 85 C-37 90, -37 94, -36 98 L-14 99 C-13 94, -12 90, -13 86 Z"
+                  fill="#FFFFFF"
+                  stroke="#061226"
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                />
+                <g transform="translate(-39, 95)">
+                  <path
+                    d="M4 2 L24 3 C29 7, 34 10, 42 12 C46 13, 47 18, 44 21 L2 21 C-2 19, -2 10, 4 2 Z"
+                    fill="url(#shoeNavyGrad)"
+                    stroke="#061226"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M35 11 C41 12, 46 14, 45 19 L34 19 Z" fill="#FFFFFF" stroke="#061226" strokeWidth="1.4" />
+                  <path d="M10 13 Q20 11 31 15" fill="none" stroke="#E60012" strokeWidth="2.6" strokeLinecap="round" />
+                  <path d="M24 6 L28 9 M28 9 L32 11" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
+                  <path
+                    d="M0 19 L46 19 C47 23, 44 25, 40 25 L3 25 C0 25, -1 22, 0 19 Z"
+                    fill="#FFFFFF"
+                    stroke="#061226"
+                    strokeWidth="1.8"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M2 24 L43 24" stroke="#061226" strokeWidth="2.8" strokeLinecap="round" />
+                </g>
               </g>
             </g>
 
-            <g transform="translate(254, 294)">
+            {/* 3. KAKI DEPAN */}
+            <g transform="translate(252, 286)">
               <g className="joint-pivot leg-front">
-                <path d="M-10 0 L18 78 L46 74 L18 6 Z" fill="url(#prPantsNavyGrad)" stroke="#06142E" strokeWidth="2" strokeLinejoin="round" />
-                <path d="M4 10 L26 70" fill="none" stroke="#2659A8" strokeWidth="2" opacity="0.5" strokeLinecap="round" />
-                <path d="M21 76 L24 88 L46 85 L43 74 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.8" />
-                <path d="M22 86 L20 99 C20 105, 28 108, 46 108 L68 105 C74 103, 73 95, 63 91 L46 84 Z" fill="url(#prSneakerNavyGrad)" stroke="#06142E" strokeWidth="2" strokeLinejoin="round" />
-                <path d="M32 95 L56 96" stroke="#E60012" strokeWidth="2.8" strokeLinecap="round" />
-                <path d="M46 88 L54 91 M49 92 L57 94" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
-                <path d="M21 101 C22 106, 30 108, 46 108 L68 105 C71 104, 72 102, 71 99 L21 100 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.6" />
+                <path
+                  d="M-14 0 C-8 18, 0 34, 6 47 C12 61, 16 73, 19 84 L52 81 C49 68, 44 54, 38 42 C32 28, 27 14, 21 2 Z"
+                  fill="url(#silatPantsGrad)"
+                  stroke="#061226"
+                  strokeWidth="2.1"
+                  strokeLinejoin="round"
+                />
+                <path d="M6 10 C12 24, 19 36, 23 47 C27 59, 31 69, 33 78" fill="none" stroke="#285CA8" strokeWidth="2.2" opacity="0.5" strokeLinecap="round" />
+                <path d="M8 46 Q21 51 35 44 M11 53 Q23 57 35 50" fill="none" stroke="#040D1F" strokeWidth="1.6" opacity="0.6" strokeLinecap="round" />
+                <path d="M18 79 L51 76 L52 81 L19 84 Z" fill="url(#whiteTrimGrad)" stroke="#061226" strokeWidth="1.6" strokeLinejoin="round" />
+                <path
+                  d="M23 84 C24 89, 25 93, 25 97 L47 95 C47 90, 46 86, 45 82 Z"
+                  fill="#FFFFFF"
+                  stroke="#061226"
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                />
+                <g transform="translate(21, 93)">
+                  <path
+                    d="M3 2 L24 1 C30 5, 36 9, 46 11 C50 12, 51 18, 47 21 L2 21 C-2 19, -2 10, 3 2 Z"
+                    fill="url(#shoeNavyGrad)"
+                    stroke="#061226"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M38 10 C44 11, 50 13, 49 19 L37 19 Z" fill="#FFFFFF" stroke="#061226" strokeWidth="1.4" />
+                  <path d="M10 13 Q22 10 34 15" fill="none" stroke="#E60012" strokeWidth="2.8" strokeLinecap="round" />
+                  <path d="M25 5 L29 8 M29 8 L34 10" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
+                  <path
+                    d="M0 19 L50 19 C51 23, 48 25, 43 25 L3 25 C0 25, -1 22, 0 19 Z"
+                    fill="#FFFFFF"
+                    stroke="#061226"
+                    strokeWidth="1.8"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M2 24 L47 24" stroke="#061226" strokeWidth="2.8" strokeLinecap="round" />
+                </g>
               </g>
             </g>
 
+            {/* 4. TORSO, KEPALA & LENGAN KANAN */}
             <g className="anim-part torso-group">
               <g>
-                <path d="M202 198 Q240 188 278 200 L282 296 Q244 306 198 294 Z" fill="url(#prBlazerNavyGrad)" stroke="#06142E" strokeWidth="2.2" strokeLinejoin="round" />
-                <path d="M202 198 L220 195 L218 295 L198 294 Z" fill="#06142E" opacity="0.45" />
-                <path d="M238 228 L236 296" stroke="#06142E" strokeWidth="1.8" opacity="0.6" />
-                <path d="M226 192 L248 228 L266 194 Z" fill="url(#prShirtWhiteGrad)" stroke="#06142E" strokeWidth="1.8" strokeLinejoin="round" />
-                <path d="M218 195 L246 232 L235 238 L210 206 Z" fill="#14356E" stroke="#06142E" strokeWidth="1.8" strokeLinejoin="round" />
-                <path d="M270 197 L250 232 L259 236 L276 206 Z" fill="#183F82" stroke="#06142E" strokeWidth="1.8" strokeLinejoin="round" />
-                <path d="M227 192 L247 207 L237 216 L221 199 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.6" strokeLinejoin="round" />
-                <path d="M265 194 L249 207 L257 215 L269 200 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.6" strokeLinejoin="round" />
+                <path
+                  d="M198 274 L191 304 Q240 312 288 302 L282 274 Z"
+                  fill="url(#silatNavyGrad)"
+                  stroke="#061226"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+                <path d="M238 282 L236 306" stroke="#061226" strokeWidth="1.8" opacity="0.65" />
+                <path d="M192 300 Q240 308 287 298" fill="none" stroke="#FFFFFF" strokeWidth="2.5" opacity="0.95" />
 
-                <g>
-                  <g className="anim-part tie-flutter">
-                    <path d="M244 208 L252 208 L256 250 L248 263 L240 250 Z" fill="url(#prTieRecordGrad)" stroke="#06142E" strokeWidth="1.8" strokeLinejoin="round" />
-                    <path d="M243 222 L253 217 M242 234 L254 229 M242 246 L254 241" stroke="#082046" strokeWidth="2" strokeLinecap="round" />
-                  </g>
-                  <path d="M242 202 L254 202 L251 210 L245 210 Z" fill="#E60012" stroke="#06142E" strokeWidth="1.8" strokeLinejoin="round" />
-                </g>
+                <path
+                  d="M201 198 Q240 188 279 200 L282 280 Q244 288 198 278 Z"
+                  fill="url(#silatNavyGrad)"
+                  stroke="#061226"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
 
-                <circle cx="243" cy="264" r="2.4" fill="#CBD5E1" stroke="#06142E" strokeWidth="1.2" />
-                <circle cx="243" cy="280" r="2.4" fill="#CBD5E1" stroke="#06142E" strokeWidth="1.2" />
+                <path d="M201 198 L219 195 L217 278 L198 278 Z" fill="#061226" opacity="0.42" />
+                <path d="M208 242 Q226 248 242 244" fill="none" stroke="#1E4B94" strokeWidth="1.8" opacity="0.45" strokeLinecap="round" />
 
-                <g transform="translate(263, 240)">
-                  <rect x="-21" y="-10" width="42" height="20" rx="5" fill="#FFFFFF" stroke="#082046" strokeWidth="1.5" />
-                  <g transform="translate(-18.5, -4.8) scale(0.28)">
-                    <path d="M2 32 C10 10, 30 2, 54 2 C38 6, 22 14, 15 32 Z" fill="#082046" />
-                    <path d="M24 22 C30 10, 42 5, 56 3 C46 10, 42 15, 40 19 C49 21, 53 27, 56 32 L38 32 C35 25, 30 22, 24 22 Z" fill="#E60012" />
+                <path d="M227 192 L247 224 L265 194 Z" fill="url(#skinLimbGrad)" stroke="#061226" strokeWidth="1.8" strokeLinejoin="round" />
+
+                <path
+                  d="M220 194 L248 232 L239 272 L229 271 L239 232 L212 198 Z"
+                  fill="url(#whiteTrimGrad)"
+                  stroke="#061226"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M270 196 L248 232 L255 238 L277 200 Z"
+                  fill="url(#whiteTrimGrad)"
+                  stroke="#061226"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+
+                {/* LENCANA LOGO RESMI BRAND "Record" */}
+                <g transform="translate(263, 238)">
+                  <rect x="-15.5" y="-8.5" width="32" height="17" rx="4.5" fill="#FFFFFF" stroke="#061226" strokeWidth="1.5" />
+                  <g transform="translate(-13, -4.5) scale(0.18)">
+                    <path d="M0 44 C14 14, 44 2, 74 2 C50 10, 30 22, 18 44 Z" fill="#0B1F3A" />
+                    <path d="M38 24 C50 12, 62 6, 74 3 C64 11, 58 17, 56 22 C66 26, 72 34, 76 44 L56 44 C52 34, 46 28, 38 24 Z" fill="#E60012" />
                   </g>
                   <text
-                    x="-1.5"
+                    x="1.5"
                     y="2.8"
                     fontFamily="'Segoe UI', system-ui, -apple-system, sans-serif"
                     fontWeight="900"
-                    fontSize="6.8"
-                    letterSpacing="-0.25"
-                    fill="#082046"
+                    fontSize="4.9"
+                    letterSpacing="-0.1"
+                    fill="#0B1F3A"
                   >
                     Record
                   </text>
                 </g>
+
+                {/* SABUK PENCAK SILAT PUTIH */}
+                <g>
+                  <path
+                    className="anim-part belt-tail-left"
+                    d="M235 274 L217 316 L232 319 L246 277 Z"
+                    fill="url(#whiteTrimGrad)"
+                    stroke="#061226"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    className="anim-part belt-tail-right"
+                    d="M250 272 Q284 282 314 268 L310 281 Q278 295 245 283 Z"
+                    fill="url(#whiteTrimGrad)"
+                    stroke="#061226"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M197 265 Q240 272 283 265 L283 280 Q240 287 197 280 Z"
+                    fill="#FFFFFF"
+                    stroke="#061226"
+                    strokeWidth="2.1"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M200 273 Q240 279 280 273" fill="none" stroke="#CBD5E1" strokeWidth="1.5" />
+                  <rect x="234" y="263" width="20" height="20" rx="5.5" fill="#FFFFFF" stroke="#061226" strokeWidth="2.1" />
+                  <path d="M238 273 L250 273" stroke="#CBD5E1" strokeWidth="1.5" strokeLinecap="round" />
+                </g>
               </g>
 
+              {/* KEPALA */}
               <g className="anim-part head-group">
-                <path d="M232 178 L252 178 L254 198 L230 198 Z" fill="#DF9E74" stroke="#06142E" strokeWidth="2" />
-                <path d="M232 182 Q242 188 252 182" fill="none" stroke="#B8764E" strokeWidth="3" opacity="0.55" />
-                <path className="anim-part hair-tuft-back" d="M206 138 C192 146, 188 164, 198 176 L212 168 L204 182 L222 174 Z" fill="url(#prHairVolumeGrad)" stroke="#06142E" strokeWidth="1.8" strokeLinejoin="round" />
-                <ellipse cx="206" cy="153" rx="7.5" ry="10.5" fill="url(#prSkinLimb3D)" stroke="#06142E" strokeWidth="2" />
-                <path d="M204 149 Q208 153 205 157" fill="none" stroke="#B8764E" strokeWidth="1.6" strokeLinecap="round" />
-                <path d="M208 124 C208 106, 228 98, 250 100 C272 102, 282 118, 281 142 C281 162, 275 178, 256 184 C236 189, 212 178, 208 156 Z" fill="url(#prSkinFace3D)" stroke="#06142E" strokeWidth="2.2" strokeLinejoin="round" />
-                <path d="M214 166 Q234 182 260 180" fill="none" stroke="#CE8B62" strokeWidth="3" strokeLinecap="round" opacity="0.5" />
-                <path d="M229 134 Q239 129 248 133" fill="none" stroke="#0B1320" strokeWidth="2.8" strokeLinecap="round" />
-                <path d="M261 133 Q269 129 276 133" fill="none" stroke="#0B1320" strokeWidth="2.6" strokeLinecap="round" />
+                <rect x="232" y="177" width="22" height="20" rx="8" fill="#E4A076" stroke="#061226" strokeWidth="2" />
 
+                <path
+                  className="anim-part hair-bounce"
+                  d="M194 142 C188 122, 192 92, 214 78 C236 66, 270 70, 286 92 C294 104, 294 124, 289 140 L278 148 L200 154 Z"
+                  fill="url(#hairShadowGrad)"
+                  stroke="#061226"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+
+                <ellipse cx="286" cy="147" rx="5.5" ry="9" fill="#E4A076" stroke="#061226" strokeWidth="1.8" />
+
+                <path
+                  d="M198 134 C196 102, 212 78, 244 78 C274 78, 290 100, 288 132 C288 152, 284 170, 272 180 C258 190, 232 190, 216 179 C204 170, 199 152, 198 134 Z"
+                  fill="url(#skinHeadGrad)"
+                  stroke="#061226"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+
+                <ellipse cx="196" cy="148" rx="9.5" ry="12" fill="url(#skinHeadGrad)" stroke="#061226" strokeWidth="2.1" />
+                <path d="M194 143 Q200 148 194 154" fill="none" stroke="#B67652" strokeWidth="1.8" strokeLinecap="round" />
+
+                <path d="M224 182 Q248 188 270 179" fill="none" stroke="#D9926A" strokeWidth="3" strokeLinecap="round" opacity="0.55" />
+
+                <ellipse cx="222" cy="159" rx="8.5" ry="4.5" fill="#F28B82" opacity="0.48" />
+                <ellipse cx="277" cy="157" rx="7.5" ry="4" fill="#F28B82" opacity="0.45" />
+
+                <path className="anim-part eyebrow-left" d="M225 129 Q236 124 246 128" fill="none" stroke="#1E293B" strokeWidth="2.8" strokeLinecap="round" />
+                <path className="anim-part eyebrow-right" d="M262 128 Q272 124 281 128" fill="none" stroke="#1E293B" strokeWidth="2.8" strokeLinecap="round" />
+
+                {/* Mata Kiri */}
                 <g>
-                  <g clipPath="url(#prEyeClipNear)">
-                    <ellipse cx="239" cy="147" rx="7.6" ry="8.8" fill="#FFFFFF" />
-                    <rect x="230" y="138" width="18" height="3.2" fill="#CBD5E1" opacity="0.5" />
-                    <circle cx="241" cy="147.2" r="5" fill="#3B2316" />
-                    <circle cx="241.3" cy="147.2" r="2.5" fill="#090F1B" />
-                    <circle cx="238.8" cy="144.4" r="1.8" fill="#FFFFFF" />
-                    <circle cx="243.2" cy="149.6" r="0.9" fill="#FFFFFF" />
-                    <rect className="anim-part eyelid-top" x="229" y="136" width="20" height="22" fill="#F3BA92" stroke="#06142E" strokeWidth="2" />
+                  <g clipPath="url(#eyeClipLeft)">
+                    <ellipse cx="236" cy="144" rx="9" ry="11.2" fill="#FFFFFF" />
+                    <circle cx="238" cy="144.5" r="6.4" fill="url(#irisGrad)" />
+                    <circle cx="238.5" cy="144.5" r="3.1" fill="#0B0F19" />
+                    <circle cx="235" cy="140.5" r="2.4" fill="#FFFFFF" />
+                    <circle cx="241" cy="147.8" r="1.15" fill="#FFFFFF" />
+                    <rect className="anim-part eyelid-upper" x="224" y="131" width="24" height="26" fill="#F7C29E" stroke="#061226" strokeWidth="2" />
                   </g>
-                  <ellipse cx="239" cy="147" rx="7.6" ry="8.8" fill="none" stroke="#06142E" strokeWidth="2" />
-                  <path className="anim-part lash-closed" d="M231.5 148 Q239 153 246.5 148" fill="none" stroke="#06142E" strokeWidth="2.5" strokeLinecap="round" />
+                  <ellipse cx="236" cy="144" rx="9" ry="11.2" fill="none" stroke="#061226" strokeWidth="2.2" />
+                  <path className="anim-part eyelash-closed" d="M227 146 Q236 152 245 146" fill="none" stroke="#061226" strokeWidth="2.6" strokeLinecap="round" />
                 </g>
 
+                {/* Mata Kanan */}
                 <g>
-                  <g clipPath="url(#prEyeClipFar)">
-                    <ellipse cx="268" cy="146" rx="6.2" ry="8.2" fill="#FFFFFF" />
-                    <rect x="260" y="137" width="16" height="3" fill="#CBD5E1" opacity="0.5" />
-                    <circle cx="269.5" cy="146.2" r="4.4" fill="#3B2316" />
-                    <circle cx="269.8" cy="146.2" r="2.2" fill="#090F1B" />
-                    <circle cx="267.8" cy="143.6" r="1.6" fill="#FFFFFF" />
-                    <circle cx="271.2" cy="148.6" r="0.8" fill="#FFFFFF" />
-                    <rect className="anim-part eyelid-top" x="260" y="135" width="16" height="21" fill="#F3BA92" stroke="#06142E" strokeWidth="2" />
+                  <g clipPath="url(#eyeClipRight)">
+                    <ellipse cx="272" cy="143" rx="8.4" ry="10.8" fill="#FFFFFF" />
+                    <circle cx="273.5" cy="143.5" r="6" fill="url(#irisGrad)" />
+                    <circle cx="274" cy="143.5" r="2.9" fill="#0B0F19" />
+                    <circle cx="270.8" cy="139.8" r="2.2" fill="#FFFFFF" />
+                    <circle cx="276.2" cy="146.8" r="1.1" fill="#FFFFFF" />
+                    <rect className="anim-part eyelid-upper" x="261" y="130" width="23" height="26" fill="#F7C29E" stroke="#061226" strokeWidth="2" />
                   </g>
-                  <ellipse cx="268" cy="146" rx="6.2" ry="8.2" fill="none" stroke="#06142E" strokeWidth="2" />
-                  <path className="anim-part lash-closed" d="M262 147 Q268 152 274 147" fill="none" stroke="#06142E" strokeWidth="2.4" strokeLinecap="round" />
+                  <ellipse cx="272" cy="143" rx="8.4" ry="10.8" fill="none" stroke="#061226" strokeWidth="2.2" />
+                  <path className="anim-part eyelash-closed" d="M263.5 145 Q272 151 280.5 145" fill="none" stroke="#061226" strokeWidth="2.6" strokeLinecap="round" />
                 </g>
 
-                <path d="M256 149 L261 157 L255 159" fill="none" stroke="#06142E" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                <ellipse cx="231" cy="159" rx="6.5" ry="3.2" fill="#EC7F72" opacity="0.42" />
-                <ellipse cx="273" cy="158" rx="4.5" ry="2.8" fill="#EC7F72" opacity="0.42" />
+                <path d="M256 149 Q259 152 256 154.5" fill="none" stroke="#9C6040" strokeWidth="2" strokeLinecap="round" />
 
                 <g className="anim-part mouth-anim">
-                  <path d="M242 164 Q256 162 269 164 Q270 179 255 180 Q241 179 242 164 Z" fill="#6B1B23" stroke="#06142E" strokeWidth="2.2" strokeLinejoin="round" />
-                  <path d="M244 164.5 Q256 163 267 164.5 L266 168.5 Q256 167.5 245 168.5 Z" fill="#FFFFFF" />
-                  <path d="M247 175 Q255 170 264 175 Q255 179 247 175 Z" fill="#E65F6B" />
+                  <path
+                    d="M239 161 Q255 158 270 161 Q271 178 254 179 Q238 178 239 161 Z"
+                    fill="#78222B"
+                    stroke="#061226"
+                    strokeWidth="2.2"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M241.5 161.5 Q255 159.5 267.5 161.5 L266.5 166 Q255 164.5 242.5 166 Z" fill="#FFFFFF" />
+                  <path d="M245 173.5 Q254.5 168 264 173.5 Q254.5 178.5 245 173.5 Z" fill="#EC6D78" />
                 </g>
 
-                <path d="M202 146 C196 116, 212 90, 242 86 C264 83, 284 96, 288 118 L280 124 C276 112, 266 108, 254 112 L242 104 L232 118 L218 114 L212 136 Z" fill="url(#prHairVolumeGrad)" stroke="#06142E" strokeWidth="2" strokeLinejoin="round" />
-                <path className="anim-part hair-tuft-front" d="M236 92 C254 80, 276 86, 290 100 C276 98, 266 102, 256 110 C252 100, 244 96, 236 92 Z" fill="url(#prHairVolumeGrad)" stroke="#06142E" strokeWidth="1.8" strokeLinejoin="round" />
-                <path d="M218 106 Q238 94 260 98" fill="none" stroke="#4D6A99" strokeWidth="2.6" strokeLinecap="round" opacity="0.6" />
-                <path d="M262 102 Q272 104 278 110" fill="none" stroke="#4D6A99" strokeWidth="2" strokeLinecap="round" opacity="0.45" />
+                <g className="anim-part hair-bounce">
+                  <path
+                    d="M206 116 Q232 110 258 115 Q274 111 286 118 L284 124 Q264 117 242 121 Q218 118 206 124 Z"
+                    fill="#D48D64"
+                    opacity="0.34"
+                  />
+                  <path
+                    d="M196 142 C191 120, 195 89, 217 75 C234 64, 259 66, 275 76 C289 85, 294 103, 290 125 C287 116, 281 110, 274 109 C266 107, 254 105, 238 108 C224 110, 214 116, 208 126 C205 132, 204 140, 203 147 L196 142 Z"
+                    fill="url(#hairBaseGrad)"
+                    stroke="#061226"
+                    strokeWidth="2.1"
+                    strokeLinejoin="round"
+                  />
+                  <g className="anim-part hair-bangs-sway">
+                    <path
+                      d="M210 108 C224 94, 246 92, 266 100 C278 105, 286 113, 288 123 C283 116, 276 112, 268 113 C271 119, 268 124, 261 125 C259 116, 251 110, 240 111 C244 118, 240 124, 230 126 C228 117, 220 113, 212 117 Z"
+                      fill="url(#hairBaseGrad)"
+                      stroke="#061226"
+                      strokeWidth="2"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                  <path d="M222 84 Q244 80 268 91" fill="none" stroke="#0D1422" strokeWidth="1.8" strokeLinecap="round" opacity="0.7" />
+                  <path d="M206 106 Q224 94 248 96" fill="none" stroke="#0D1422" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
+                  <path d="M213 94 Q236 82 265 89" fill="none" stroke="url(#hairSheenGrad)" strokeWidth="5.5" strokeLinecap="round" />
+                  <path d="M220 104 Q240 95 262 101" fill="none" stroke="url(#hairSheenGrad)" strokeWidth="2.8" strokeLinecap="round" />
+                </g>
               </g>
 
-              <g transform="translate(208, 212)">
-                <g className="joint-pivot rear-arm-upper">
-                  <path d="M-8 -8 L-20 42 L2 46 L12 -2 Z" fill="url(#prBlazerNavyGrad)" stroke="#06142E" strokeWidth="2.2" strokeLinejoin="round" />
-                  <path d="M-2 2 L-10 34" fill="none" stroke="#285CA8" strokeWidth="2.2" strokeLinecap="round" opacity="0.55" />
-                  <g transform="translate(-8, 42)">
-                    <g className="joint-pivot rear-arm-forearm">
-                      <path d="M-9 -2 L8 -6 L11 4 L-6 8 Z" fill="#FFFFFF" stroke="#06142E" strokeWidth="1.8" />
-                      <path d="M-6 4 L28 16 L34 2 L4 -8 Z" fill="url(#prSkinLimb3D)" stroke="#06142E" strokeWidth="2.1" strokeLinejoin="round" />
-                      <path d="M18 12 L27 16 L32 3 L23 -1 Z" fill="#082046" stroke="#06142E" strokeWidth="1.8" />
-                      <line x1="22" y1="13" x2="27" y2="1" stroke="#E60012" strokeWidth="2.6" />
-                      <ellipse cx="38" cy="11" rx="12.5" ry="11" fill="url(#prSkinLimb3D)" stroke="#06142E" strokeWidth="2.1" />
-                      <path d="M33 6 Q40 4 45 9 M34 12 Q41 11 45 15" fill="none" stroke="#8C5332" strokeWidth="1.6" strokeLinecap="round" />
+              {/* 5. LENGAN KANAN */}
+              <g transform="translate(208, 214)">
+                <g className="joint-pivot right-arm-upper">
+                  <path d="M-11 -6 L-12 46 L12 46 L11 -6 Z" fill="url(#silatNavyGrad)" stroke="#061226" strokeWidth="2.2" strokeLinejoin="round" />
+                  <path d="M0 4 L0 38" fill="none" stroke="#285CA8" strokeWidth="2.2" strokeLinecap="round" opacity="0.5" />
+                  <g transform="translate(0, 44)">
+                    <g className="joint-pivot right-arm-forearm">
+                      <path d="M-12 -3 L12 -3 L12 8 L-12 8 Z" fill="url(#whiteTrimGrad)" stroke="#061226" strokeWidth="1.9" strokeLinejoin="round" />
+                      <path d="M-9 8 L-7 48 L7 48 L9 8 Z" fill="url(#skinLimbGrad)" stroke="#061226" strokeWidth="2.1" strokeLinejoin="round" />
+                      <rect x="-8.5" y="34" width="17" height="10" rx="2" fill="#0B1F3A" stroke="#061226" strokeWidth="1.8" />
+                      <line x1="-8" y1="39" x2="8" y2="39" stroke="#E60012" strokeWidth="2.6" />
+                      <ellipse cx="0" cy="56" rx="12" ry="13" fill="url(#skinLimbGrad)" stroke="#061226" strokeWidth="2.1" />
+                      <path d="M-7 54 Q0 59 7 54 M-6 60 Q0 64 6 60" fill="none" stroke="#8C5332" strokeWidth="1.6" strokeLinecap="round" />
                     </g>
                   </g>
                 </g>
@@ -493,48 +920,99 @@ export function PetarungPreloader({ visible }: PetarungPreloaderProps) {
             </g>
           </g>
 
-          <g className="anim-part jab-swoosh-red">
-            <path d="M326 196 Q362 184 396 192 Q364 198 326 205 Z" fill="url(#prSwooshRedGrad)" />
-            <path d="M336 212 Q366 206 388 210" fill="none" stroke="#E60012" strokeWidth="2.5" strokeLinecap="round" opacity="0.8" />
-          </g>
-          <g className="anim-part jab-swoosh-navy">
-            <path d="M332 182 Q372 168 412 178 Q376 186 332 192 Z" fill="url(#prSwooshNavyGrad)" />
-            <path d="M346 168 Q378 160 402 166" fill="none" stroke="#082046" strokeWidth="2.4" strokeLinecap="round" opacity="0.75" />
+          {/* EFEK LINTASAN PUKULAN & GELOMBANG KEJUT */}
+          <path className="punch-swoosh" d="M272 240 L394 238" fill="none" stroke="#0B1F3A" strokeWidth="5" strokeLinecap="round" opacity="0" />
+          <circle className="anim-part impact-ring" cx="404" cy="238" r="34" fill="none" stroke="#E60012" strokeWidth="4" opacity="0" />
+          <g className="anim-part impact-flash" stroke="#0B1F3A" strokeWidth="2.6" strokeLinecap="round" opacity="0">
+            <line x1="404" y1="202" x2="404" y2="188" />
+            <line x1="432" y1="214" x2="444" y2="204" />
+            <line x1="438" y1="238" x2="454" y2="238" />
+            <line x1="432" y1="262" x2="444" y2="272" />
+            <line x1="404" y1="274" x2="404" y2="288" />
           </g>
 
-          <g transform="translate(362, 108)">
-            <g fill="none" strokeLinecap="round">
-              <path className="anim-part sound-wave-1" d="M-24 12 Q-18 0 -24 -12" stroke="#E60012" strokeWidth="3.2" />
-              <path className="anim-part sound-wave-2" d="M-14 18 Q-6 0 -14 -18" stroke="#082046" strokeWidth="2.8" />
-              <path className="anim-part sound-wave-3" d="M-4 22 Q5 0 -4 -22" stroke="#E60012" strokeWidth="2.2" opacity="0.8" />
+          {/* PAPAN KAYU REALISTIS */}
+          <g>
+            <g className="anim-part board-top-half">
+              <path d="M409 168 L421 172 L421 238 L409 235 Z" fill="url(#woodSideGrad)" stroke="#5A3614" strokeWidth="1.8" strokeLinejoin="round" />
+              <path
+                d="M393 168 L409 168 L409 235 L403 241 L397 234 L393 239 Z"
+                fill="url(#woodFaceGrad)"
+                stroke="#5A3614"
+                strokeWidth="2"
+                strokeLinejoin="round"
+              />
+              <path d="M398 174 Q401 198 398 228 M404 172 Q406 202 403 233" fill="none" stroke="#9C6833" strokeWidth="1.2" opacity="0.55" />
             </g>
-            <text
-              className="anim-part kinetic-word-tunggu"
-              x="14"
-              y="10"
-              fontFamily="'Segoe UI', system-ui, -apple-system, sans-serif"
-              fontWeight="900"
-              fontSize="38"
-              letterSpacing="-0.8"
-              fill="#082046"
-            >
-              Tunggu
-            </text>
-            <text
-              className="anim-part kinetic-word-ya"
-              x="162"
-              y="10"
-              fontFamily="'Segoe UI', system-ui, -apple-system, sans-serif"
-              fontWeight="900"
-              fontSize="38"
-              letterSpacing="-0.4"
-              fill="#E60012"
-            >
-              ya!
-            </text>
-            <g className="anim-part kinetic-underline">
-              <rect x="14" y="20" width="138" height="4" rx="2" fill="#082046" />
-              <rect x="158" y="20" width="60" height="4" rx="2" fill="#E60012" />
+
+            <g className="anim-part board-bottom-half">
+              <path d="M409 235 L421 238 L421 304 L409 308 Z" fill="url(#woodSideGrad)" stroke="#5A3614" strokeWidth="1.8" strokeLinejoin="round" />
+              <path
+                d="M393 239 L397 234 L403 241 L409 235 L409 308 L393 308 Z"
+                fill="url(#woodFaceGrad)"
+                stroke="#5A3614"
+                strokeWidth="2"
+                strokeLinejoin="round"
+              />
+              <path d="M398 242 Q401 270 398 302 M404 244 Q406 274 404 304" fill="none" stroke="#9C6833" strokeWidth="1.2" opacity="0.55" />
+            </g>
+
+            <path
+              className="board-crack"
+              d="M392 239 L397 234 L403 241 L410 235 L422 238"
+              fill="none"
+              stroke="#FFFBEB"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity="0"
+            />
+
+            <polygon className="anim-part splinter-1" points="406,232 418,228 414,236" fill="#D4A064" stroke="#5A3614" strokeWidth="1.2" opacity="0" />
+            <polygon className="anim-part splinter-2" points="408,242 420,246 412,250" fill="#E5B982" stroke="#5A3614" strokeWidth="1.2" opacity="0" />
+            <polygon className="anim-part splinter-3" points="402,226 410,218 408,228" fill="#B88146" stroke="#5A3614" strokeWidth="1.1" opacity="0" />
+            <polygon className="anim-part splinter-4" points="404,248 412,256 406,258" fill="#D4A064" stroke="#5A3614" strokeWidth="1.1" opacity="0" />
+            <polygon className="anim-part splinter-5" points="412,236 424,235 418,241" fill="#E5B982" stroke="#5A3614" strokeWidth="1.1" opacity="0" />
+            <polygon className="anim-part splinter-6" points="396,232 402,226 400,235" fill="#B88146" stroke="#5A3614" strokeWidth="1.1" opacity="0" />
+          </g>
+
+          {/* TIPOGRAFI KINETIK "Tunggu ya!" */}
+          <g className="anim-part shout-wrapper">
+            <g className="anim-part shout-waves" fill="none" strokeLinecap="round">
+              <path d="M402 106 Q412 94 406 80" stroke="#0B1F3A" strokeWidth="3.2" />
+              <path d="M415 112 Q429 94 420 73" stroke="#E60012" strokeWidth="3.2" />
+              <line x1="674" y1="68" x2="690" y2="56" stroke="#E60012" strokeWidth="3.4" />
+              <line x1="680" y1="86" x2="698" y2="84" stroke="#0B1F3A" strokeWidth="3.2" />
+              <line x1="674" y1="104" x2="688" y2="114" stroke="#0B1F3A" strokeWidth="3" />
+            </g>
+
+            <g transform="rotate(-2 554 96)">
+              <text
+                className="anim-part word-tunggu"
+                x="584"
+                y="104"
+                textAnchor="end"
+                fontFamily="'Segoe UI', system-ui, -apple-system, sans-serif"
+                fontWeight="900"
+                fontSize="38"
+                letterSpacing="-0.8"
+                fill="#0B1F3A"
+              >
+                Tunggu
+              </text>
+              <text
+                className="anim-part word-ya"
+                x="594"
+                y="104"
+                textAnchor="start"
+                fontFamily="'Segoe UI', system-ui, -apple-system, sans-serif"
+                fontWeight="900"
+                fontSize="38"
+                letterSpacing="0.2"
+                fill="#E60012"
+              >
+                ya!
+              </text>
             </g>
           </g>
         </svg>
