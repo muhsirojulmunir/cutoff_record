@@ -1520,7 +1520,33 @@ XML;
             ], 422);
         }
 
-        $synced = 0;
+        \App\Models\SheetChangeApproval::ensureTable();
+
+        $colFieldMap = [
+            'B' => ['field' => 'info_gudang', 'label' => 'Info Gudang (OOS)'],
+            'C' => ['field' => 'order_date', 'label' => 'Tanggal'],
+            'E' => ['field' => 'channel', 'label' => 'Toko'],
+            'F' => ['field' => 'order_number', 'label' => 'No. Pesanan'],
+            'G' => ['field' => 'jl_number', 'label' => 'No. JL'],
+            'H' => ['field' => 'order_status', 'label' => 'Status Pesanan'],
+            'I' => ['field' => 'sheet_dpp', 'label' => 'Sheet DPP'],
+            'J' => ['field' => 'dpp_number', 'label' => 'No. DPP'],
+            'L' => ['field' => 'product_name', 'label' => 'Nama Barang'],
+            'M' => ['field' => 'sku_utama', 'label' => 'SKU Utama'],
+            'N' => ['field' => 'sku_pengganti', 'label' => 'SKU Pengganti'],
+            'O' => ['field' => 'qty', 'label' => 'Qty'],
+            'P' => ['field' => 'recheck_qty', 'label' => 'Recheck Qty'],
+            'Q' => ['field' => 'package_count', 'label' => 'Paket / Resi'],
+            'R' => ['field' => 'buyer_username', 'label' => 'Username Pembeli'],
+            'S' => ['field' => 'est_net_income', 'label' => 'Est Bersih'],
+            'T' => ['field' => 'shipping_courier', 'label' => 'Pengiriman'],
+        ];
+        $fieldColMap = [];
+        foreach ($colFieldMap as $colLetter => $meta) {
+            $fieldColMap[$meta['field']] = ['col' => $colLetter, 'label' => $meta['label']];
+        }
+
+        $queued = 0;
         $todayWib = now('Asia/Jakarta')->toDateString();
 
         foreach ($items as $r) {
@@ -1531,16 +1557,20 @@ XML;
             $orderNumber = trim((string) $r['order_number']);
             $channel = trim((string) ($r['channel'] ?? ''));
 
-            // Tolak baris yang jelas-jelas hasil salah ketik/geser kolom di sheet (misal No. JL/RJ masuk ke kolom No. Pesanan atau channel berisi angka/tanggal)
             if (self::isCorruptedOrderRow($orderNumber, $channel)) {
                 continue;
             }
+
+            $editedCol = strtoupper(trim((string) ($r['edited_col'] ?? '')));
+            if ($editedCol !== '' && ($editedCol < 'B' || $editedCol > 'T' || strlen($editedCol) > 1)) {
+                continue;
+            }
+
             $rawDateStr = !empty($r['order_date']) ? trim((string) $r['order_date']) : $todayWib;
             if (str_contains($rawDateStr, 'T')) {
                 $rawDateStr = explode('T', $rawDateStr)[0];
             }
 
-            // Normalisasi format tanggal dari Google Sheets (dd-mm-yy / dd-mm-yyyy -> YYYY-mm-dd)
             $orderDate = $todayWib;
             if (preg_match('/^\d{4}-\d{2}-\d{2}/', $rawDateStr)) {
                 $orderDate = substr($rawDateStr, 0, 10);
@@ -1550,7 +1580,9 @@ XML;
                 $orderDate = "{$m[3]}-{$m[2]}-{$m[1]}";
             }
 
-            $existing = CutOffOrder::query()->where('order_number', $orderNumber)->first();
+            $existing = CutOffOrder::query()
+                ->whereRaw('UPPER(TRIM(order_number)) = ?', [strtoupper($orderNumber)])
+                ->first();
 
             $incomingEstNet = array_key_exists('est_net_income', $r) || array_key_exists('est_bersih', $r)
                 ? self::parseCleanNumber($r['est_net_income'] ?? $r['est_bersih'] ?? null)
@@ -1559,91 +1591,144 @@ XML;
                 ? self::parseCleanNumber($r['marketplace_net_payout'])
                 : $incomingEstNet;
 
+            $normalized = [
+                'order_number'           => $orderNumber,
+                'order_date'             => $orderDate,
+                'channel'                => $channel !== '' ? $channel : 'MANUAL',
+                'jl_number'              => isset($r['jl_number']) && trim((string) $r['jl_number']) !== '' ? trim((string) $r['jl_number']) : null,
+                'buyer_username'         => isset($r['buyer_username']) && trim((string) $r['buyer_username']) !== '' ? trim((string) $r['buyer_username']) : null,
+                'shipping_courier'       => isset($r['shipping_courier']) && trim((string) $r['shipping_courier']) !== '' ? trim((string) $r['shipping_courier']) : null,
+                'sku_utama'              => isset($r['sku_utama']) && trim((string) $r['sku_utama']) !== '' ? trim((string) $r['sku_utama']) : null,
+                'sku_pengganti'          => isset($r['sku_pengganti']) && trim((string) $r['sku_pengganti']) !== '' ? trim((string) $r['sku_pengganti']) : null,
+                'product_name'           => isset($r['product_name']) && trim((string) $r['product_name']) !== '' ? trim((string) $r['product_name']) : null,
+                'variation_name'         => isset($r['variation_name']) && trim((string) $r['variation_name']) !== '' ? trim((string) $r['variation_name']) : null,
+                'qty'                    => isset($r['qty']) && (int) $r['qty'] > 0 ? (int) $r['qty'] : 1,
+                'recheck_qty'            => isset($r['recheck_qty']) && $r['recheck_qty'] !== '' && $r['recheck_qty'] !== null ? (int) $r['recheck_qty'] : null,
+                'package_count'          => isset($r['package_count']) && trim((string) $r['package_count']) !== '' ? trim((string) $r['package_count']) : null,
+                'info_gudang'            => isset($r['info_gudang']) && trim((string) $r['info_gudang']) !== '' ? trim((string) $r['info_gudang']) : null,
+                'order_status'           => isset($r['order_status']) && trim((string) $r['order_status']) !== '' ? trim((string) $r['order_status']) : null,
+                'keterangan_solutif'     => isset($r['keterangan_solutif']) && trim((string) $r['keterangan_solutif']) !== '' ? trim((string) $r['keterangan_solutif']) : null,
+                'est_net_income'         => $incomingEstNet ?? 0,
+                'marketplace_net_payout' => $incomingNetPayout ?? 0,
+                'sheet_dpp'              => isset($r['sheet_dpp']) && trim((string) $r['sheet_dpp']) !== '' ? trim((string) $r['sheet_dpp']) : null,
+                'dpp_number'             => isset($r['dpp_number']) && trim((string) $r['dpp_number']) !== '' ? trim((string) $r['dpp_number']) : null,
+            ];
+
+            $actionType = $existing ? 'update' : 'create';
+            $diffs = [];
+            $updatePayload = [];
+
             if ($existing) {
-                // Jangan pernah menimpa processed_at, order_date, atau field yang sudah terisi dengan null/now()
-                $updates = [];
-
-                $stringFields = [
-                    'jl_number', 'buyer_username', 'shipping_courier',
-                    'sku_utama', 'sku_pengganti', 'product_name', 'variation_name',
-                    'package_count', 'info_gudang', 'order_status', 'keterangan_solutif',
-                    'sheet_dpp', 'dpp_number',
-                ];
-                foreach ($stringFields as $field) {
-                    if (array_key_exists($field, $r) && trim((string) $r[$field]) !== '') {
-                        $updates[$field] = trim((string) $r[$field]);
+                if ($editedCol !== '' && isset($colFieldMap[$editedCol])) {
+                    $targetField = $colFieldMap[$editedCol]['field'];
+                    if ($targetField === 'order_date' || $targetField === 'order_number') {
+                        continue;
+                    }
+                    $newVal = $normalized[$targetField] ?? null;
+                    $oldVal = $existing->{$targetField} ?? null;
+                    $oldStr = is_numeric($oldVal) && $targetField === 'est_net_income' ? (string) ((float) $oldVal) : trim((string) ($oldVal ?? ''));
+                    $newStr = is_numeric($newVal) && $targetField === 'est_net_income' ? (string) ((float) $newVal) : trim((string) ($newVal ?? ''));
+                    if ($oldStr === $newStr) {
+                        continue;
+                    }
+                    $updatePayload[$targetField] = $newVal;
+                    $diffs[$targetField] = [
+                        'field' => $targetField,
+                        'label' => $colFieldMap[$editedCol]['label'],
+                        'col'   => $editedCol,
+                        'old'   => $oldVal,
+                        'new'   => $newVal,
+                    ];
+                } else {
+                    if ($editedCol !== '' && !isset($colFieldMap[$editedCol])) {
+                        continue;
+                    }
+                    $checkFields = [
+                        'info_gudang', 'sku_pengganti', 'jl_number', 'order_status',
+                        'sheet_dpp', 'dpp_number', 'shipping_courier', 'buyer_username',
+                    ];
+                    foreach ($checkFields as $field) {
+                        $newVal = $normalized[$field] ?? null;
+                        if ($newVal === null || trim((string) $newVal) === '') {
+                            continue;
+                        }
+                        $oldVal = $existing->{$field} ?? null;
+                        if (trim((string) ($oldVal ?? '')) !== trim((string) $newVal)) {
+                            $updatePayload[$field] = $newVal;
+                            $meta = $fieldColMap[$field] ?? ['col' => '?', 'label' => $field];
+                            $diffs[$field] = [
+                                'field' => $field,
+                                'label' => $meta['label'],
+                                'col'   => $meta['col'],
+                                'old'   => $oldVal,
+                                'new'   => $newVal,
+                            ];
+                        }
                     }
                 }
 
-                if (!empty($r['channel']) && strtoupper(trim((string) $r['channel'])) !== 'MANUAL') {
-                    $updates['channel'] = trim((string) $r['channel']);
-                }
-                if (isset($r['qty']) && (int) $r['qty'] > 0) {
-                    $updates['qty'] = (int) $r['qty'];
-                }
-                if (isset($r['recheck_qty']) && $r['recheck_qty'] !== '') {
-                    $updates['recheck_qty'] = (int) $r['recheck_qty'];
-                }
-                if ($incomingEstNet !== null && $incomingEstNet > 0) {
-                    $updates['est_net_income'] = $incomingEstNet;
-                }
-                if ($incomingNetPayout !== null && $incomingNetPayout > 0) {
-                    $updates['marketplace_net_payout'] = $incomingNetPayout;
-                }
-
-                // Isi processed_at HANYA jika sebelumnya kosong & bukan pesanan batal tanpa riwayat proses
-                if ($existing->processed_at === null) {
-                    if (!empty($r['processed_at'])) {
-                        $updates['processed_at'] = $r['processed_at'];
-                    } else {
-                        $updates['processed_at'] = $orderDate === $todayWib
-                            ? now('Asia/Jakarta')->format('Y-m-d H:i:s')
-                            : $orderDate . ' 00:00:00';
-                    }
-                }
-
-                if (!empty($updates)) {
-                    $existing->update($updates);
+                if (empty($diffs)) {
+                    continue;
                 }
             } else {
-                $defaultProcessedAt = !empty($r['processed_at'])
-                    ? $r['processed_at']
-                    : ($orderDate === $todayWib
-                        ? now('Asia/Jakarta')->format('Y-m-d H:i:s')
-                        : $orderDate . ' 00:00:00');
+                $updatePayload = $normalized;
+                foreach (['channel', 'jl_number', 'info_gudang', 'sku_utama', 'sku_pengganti', 'product_name', 'qty', 'buyer_username', 'est_net_income', 'shipping_courier'] as $field) {
+                    $val = $normalized[$field] ?? null;
+                    if ($val !== null && $val !== '' && $val !== 0) {
+                        $meta = $fieldColMap[$field] ?? ['col' => '?', 'label' => $field];
+                        $diffs[$field] = [
+                            'field' => $field,
+                            'label' => $meta['label'],
+                            'col'   => $meta['col'],
+                            'old'   => null,
+                            'new'   => $val,
+                        ];
+                    }
+                }
+            }
 
-                CutOffOrder::create([
-                    'order_number'           => $orderNumber,
-                    'order_date'             => $orderDate,
-                    'processed_at'           => $defaultProcessedAt,
-                    'channel'                => !empty($r['channel']) ? trim((string) $r['channel']) : 'MANUAL',
-                    'jl_number'              => !empty($r['jl_number']) ? trim((string) $r['jl_number']) : null,
-                    'buyer_username'         => !empty($r['buyer_username']) ? trim((string) $r['buyer_username']) : null,
-                    'shipping_courier'       => !empty($r['shipping_courier']) ? trim((string) $r['shipping_courier']) : null,
-                    'sku_utama'              => !empty($r['sku_utama']) ? trim((string) $r['sku_utama']) : null,
-                    'sku_pengganti'          => !empty($r['sku_pengganti']) ? trim((string) $r['sku_pengganti']) : null,
-                    'product_name'           => !empty($r['product_name']) ? trim((string) $r['product_name']) : null,
-                    'variation_name'         => !empty($r['variation_name']) ? trim((string) $r['variation_name']) : null,
-                    'qty'                    => (int) ($r['qty'] ?? 1),
-                    'recheck_qty'            => isset($r['recheck_qty']) && $r['recheck_qty'] !== '' ? (int) $r['recheck_qty'] : null,
-                    'package_count'          => !empty($r['package_count']) ? trim((string) $r['package_count']) : null,
-                    'info_gudang'            => !empty($r['info_gudang']) ? trim((string) $r['info_gudang']) : null,
-                    'order_status'           => !empty($r['order_status']) ? trim((string) $r['order_status']) : null,
-                    'keterangan_solutif'     => !empty($r['keterangan_solutif']) ? trim((string) $r['keterangan_solutif']) : null,
-                    'est_net_income'         => $incomingEstNet ?? 0,
-                    'marketplace_net_payout' => $incomingNetPayout ?? 0,
-                    'sheet_dpp'              => !empty($r['sheet_dpp']) ? trim((string) $r['sheet_dpp']) : null,
-                    'dpp_number'             => !empty($r['dpp_number']) ? trim((string) $r['dpp_number']) : null,
+            $pending = \App\Models\SheetChangeApproval::query()
+                ->whereRaw('UPPER(TRIM(order_number)) = ?', [strtoupper($orderNumber)])
+                ->where('status', 'pending')
+                ->where('action_type', $actionType)
+                ->first();
+
+            if ($pending) {
+                $mergedPayload = array_merge($pending->payload ?? [], $updatePayload);
+                $mergedDiff = array_merge($pending->diff ?? [], $diffs);
+                $cols = array_values(array_unique(array_filter(array_merge(
+                    explode(',', (string) ($pending->edited_column ?? '')),
+                    $editedCol !== '' ? [$editedCol] : []
+                ))));
+                $pending->update([
+                    'channel'       => $existing ? $existing->channel : ($normalized['channel'] ?? $pending->channel),
+                    'edited_column' => !empty($cols) ? implode(',', $cols) : $pending->edited_column,
+                    'payload'       => $mergedPayload,
+                    'diff'          => $mergedDiff,
+                ]);
+            } else {
+                \App\Models\SheetChangeApproval::create([
+                    'cut_off_order_id' => $existing?->id,
+                    'order_number'     => $orderNumber,
+                    'channel'          => $existing ? $existing->channel : $normalized['channel'],
+                    'order_date'       => $orderDate,
+                    'action_type'      => $actionType,
+                    'edited_column'    => $editedCol !== '' ? $editedCol : 'B-T',
+                    'source'           => (string) ($r['source'] ?? 'manual_edit'),
+                    'payload'          => $updatePayload,
+                    'diff'             => $diffs,
+                    'status'           => 'pending',
                 ]);
             }
 
-            $synced++;
+            $queued++;
         }
 
         return response()->json([
             'status'  => 'success',
-            'message' => "Berhasil mensinkronkan {$synced} data pesanan dari Google Sheets.",
-            'synced'  => $synced,
+            'message' => "Terdeteksi {$queued} perubahan dari Google Sheets dan masuk ke antrean Approval Super Admin.",
+            'synced'  => $queued,
+            'queued'  => $queued,
         ]);
     }
 

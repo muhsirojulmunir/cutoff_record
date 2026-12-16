@@ -50,6 +50,12 @@ Route::middleware('auth')->group(function () {
     Route::post('/cut-off-orders/{cutOffOrder}/review/resolve', [CutOffOrderController::class, 'resolveReview'])->name('cut-off-orders.review.resolve');
     Route::delete('/cut-off-orders/{cutOffOrder}', [CutOffOrderController::class, 'destroy'])->name('cut-off-orders.destroy');
 
+    // Approval Perubahan Manual Google Sheets (Super Admin Only - Task Harian)
+    Route::get('/sheet-approvals', [\App\Http\Controllers\SheetApprovalController::class, 'index'])->name('sheet-approvals.index');
+    Route::post('/sheet-approvals/approve-bulk', [\App\Http\Controllers\SheetApprovalController::class, 'approveBulk'])->name('sheet-approvals.approve-bulk');
+    Route::post('/sheet-approvals/{sheetApproval}/approve', [\App\Http\Controllers\SheetApprovalController::class, 'approve'])->name('sheet-approvals.approve');
+    Route::post('/sheet-approvals/{sheetApproval}/reject', [\App\Http\Controllers\SheetApprovalController::class, 'reject'])->name('sheet-approvals.reject');
+
     // Retur Online (RETURAN ONLINE FIX)
     Route::get('/cut-off-returns', [CutOffReturnController::class, 'index'])->name('cut-off-returns.index');
     Route::post('/cut-off-returns', [CutOffReturnController::class, 'store'])->name('cut-off-returns.store');
