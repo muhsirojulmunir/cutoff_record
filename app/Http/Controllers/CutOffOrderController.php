@@ -1203,7 +1203,7 @@ XML;
 
             if (isset($dbOrders[$orderKey])) {
                 $db = $dbOrders[$orderKey];
-                $currentJl = $db->jl_number;
+                $currentJl = $db->jl_number !== null ? trim((string) $db->jl_number) : null;
                 $isChanged = ($currentJl !== $newJl);
                 if ($isChanged) {
                     $totalChanged++;
@@ -2049,8 +2049,8 @@ XML;
             }
         }
 
-        // Sertakan peta NO.PESANAN => NO JL untuk pesanan 4 hari terakhir (kemarin, hari ini, dst)
-        $jlSince = \Carbon\Carbon::parse($dateInput, 'Asia/Jakarta')->subDays(3)->startOfDay()->format('Y-m-d H:i:s');
+        // Sertakan peta NO.PESANAN => NO JL untuk 25 hari terakhir agar koreksi JL historis ikut tersinkron ke Google Sheets
+        $jlSince = \Carbon\Carbon::parse($dateInput, 'Asia/Jakarta')->subDays(25)->startOfDay()->format('Y-m-d H:i:s');
         $recentJlMap = CutOffOrder::query()
             ->whereNull('deleted_at')
             ->whereNotNull('jl_number')

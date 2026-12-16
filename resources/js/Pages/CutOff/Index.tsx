@@ -1439,6 +1439,14 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           }
         }
 
+        const normalizeParsedOrderNo = (rawToken: string): string => {
+          let cleaned = rawToken.replace(/KOL$/i, '').trim();
+          if (/^2\d{16,}$/.test(cleaned)) {
+            cleaned = `2-${cleaned.slice(1)}`;
+          }
+          return cleaned;
+        };
+
         const extracted: JlExcelRow[] = [];
 
         for (let r = 0; r < rows.length; r++) {
@@ -1453,7 +1461,8 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             const rawJl = String(row[headerJlIdx] ?? '').trim();
             const rawOrder = String(row[headerOrderIdx] ?? '').trim();
             if (/^(JL|RJ)[\/\-_]?\d+/i.test(rawJl) && rawOrder.length >= 8) {
-              const cleanOrder = rawOrder.replace(/\([0-9\-\.]+\)/g, '').trim().split(/\s+/)[0];
+              const rawToken = rawOrder.replace(/\([0-9\-\.]+\)/g, '').trim().split(/\s+/)[0];
+              const cleanOrder = rawToken ? normalizeParsedOrderNo(rawToken) : '';
               if (
                 cleanOrder &&
                 cleanOrder.length >= 8 &&
@@ -1485,7 +1494,8 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
 
               if (val.includes('(1-') || /^[0-9A-Za-z]{10,25}$/.test(val)) {
                 const stripped = val.replace(/\([0-9\-\.]+\)/g, '').trim();
-                const token = stripped.split(/\s+/)[0];
+                const rawToken = stripped.split(/\s+/)[0];
+                const token = rawToken ? normalizeParsedOrderNo(rawToken) : '';
                 if (
                   token &&
                   token.length >= 10 &&
@@ -1506,14 +1516,11 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           }
         }
 
-        const unique: JlExcelRow[] = [];
-        const seen = new Set<string>();
+        const uniqueMap = new Map<string, JlExcelRow>();
         for (const item of extracted) {
-          if (!seen.has(item.order_number)) {
-            seen.add(item.order_number);
-            unique.push(item);
-          }
+          uniqueMap.set(item.order_number.trim().toUpperCase(), item);
         }
+        const unique = Array.from(uniqueMap.values());
 
         if (unique.length === 0) {
           alert('Tidak ditemukan data Nomor JL dan Nomor Pesanan yang cocok di dalam file Excel ini. Pastikan file berisi nomor bukti JL dan nomor pesanan.');
