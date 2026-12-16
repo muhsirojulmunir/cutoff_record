@@ -3494,13 +3494,22 @@ class ShopeeSyncService
 
     private function isPromoLockReason(string $reason): bool
     {
-        foreach (['campaign', 'promot', 'reserved', 'promo', 'flash', 'discount', 'lock'] as $kw) {
+        foreach (['campaign', 'promot', 'reserve', 'promo', 'flash', 'discount', 'lock'] as $kw) {
             if (stripos($reason, $kw) !== false) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private function extractReserveQtyFromReason(string $reason): int
+    {
+        if (preg_match('/larger\s+than\s+(\d+)/i', $reason, $m)) {
+            return max(0, (int) $m[1]);
+        }
+
+        return 0;
     }
 
     /**
@@ -3565,6 +3574,7 @@ class ShopeeSyncService
                 $failedReasonByModel = [];
                 $campaignRetryList = [];
                 $campaignRetriedModelIds = [];
+                $campaignRetryStockByModel = [];
                 $locationRetryList = [];
 
                 foreach ($apiFailures as $fail) {
@@ -3573,19 +3583,22 @@ class ShopeeSyncService
 
                     $matchingProd = $items->first(fn ($p) => (int) ($p->model_id ?? 0) === $mId);
                     $reserved = $matchingProd ? (int) ($matchingProd->reserved_stock ?? 0) : 0;
+                    $apiReserve = $this->extractReserveQtyFromReason($reason);
+                    $targetReserve = $apiReserve > 0 ? $apiReserve : $reserved;
                     $locId = $matchingProd ? $this->extractLocationId($matchingProd) : null;
 
                     // Jika gagal karena proteksi promosi/campaign dan ada kuota promo, mentokkan ke kuota promo
-                    if ($reserved > 0 && $this->isPromoLockReason($reason)) {
+                    if ($targetReserve > 0 && $this->isPromoLockReason($reason)) {
                         $retryEntry = [
                             'model_id' => $mId,
-                            'stock'    => $reserved,
+                            'stock'    => $targetReserve,
                         ];
                         if ($locId) {
                             $retryEntry['location_id'] = $locId;
                         }
                         $campaignRetryList[] = $retryEntry;
                         $campaignRetriedModelIds[] = $mId;
+                        $campaignRetryStockByModel[$mId] = $targetReserve;
                     } elseif ($locId && (stripos($reason, 'location') !== false || stripos($reason, 'warehouse') !== false)) {
                         $locationRetryList[] = [
                             'model_id'    => $mId,
@@ -3613,15 +3626,18 @@ class ShopeeSyncService
                             $lfReason = (string) ($lf['failed_reason'] ?? '');
                             $matchingProd = $items->first(fn ($p) => (int) ($p->model_id ?? 0) === $lfmId);
                             $reserved = $matchingProd ? (int) ($matchingProd->reserved_stock ?? 0) : 0;
+                            $apiReserve = $this->extractReserveQtyFromReason($lfReason);
+                            $targetReserve = $apiReserve > 0 ? $apiReserve : $reserved;
                             $locId = $matchingProd ? $this->extractLocationId($matchingProd) : null;
 
-                            if ($reserved > 0 && $this->isPromoLockReason($lfReason)) {
-                                $retryEntry = ['model_id' => $lfmId, 'stock' => $reserved];
+                            if ($targetReserve > 0 && $this->isPromoLockReason($lfReason)) {
+                                $retryEntry = ['model_id' => $lfmId, 'stock' => $targetReserve];
                                 if ($locId) {
                                     $retryEntry['location_id'] = $locId;
                                 }
                                 $campaignRetryList[] = $retryEntry;
                                 $campaignRetriedModelIds[] = $lfmId;
+                                $campaignRetryStockByModel[$lfmId] = $targetReserve;
                             } else {
                                 $failedModelIds[] = $lfmId;
                                 $errMsg = $lfReason ?: 'Gagal update stok di Shopee';
@@ -3653,16 +3669,48 @@ class ShopeeSyncService
                     try {
                         $retryRes = $this->updateStockRawChunked($account, (int) $itemId, $campaignRetryList);
                         $retryFailures = $retryRes['failure_list'] ?? [];
+                        $strictRetryList = [];
+
                         foreach ($retryFailures as $rf) {
                             $rfmId = (int) ($rf['model_id'] ?? 0);
-                            $failedModelIds[] = $rfmId;
-                            $errMsg = $rf['failed_reason'] ?? 'Gagal mentokkan kuota campaign';
-                            $failedReasonByModel[$rfmId] = $errMsg;
-                            $failures[] = [
-                                'item_id'  => $itemId,
-                                'model_id' => $rfmId,
-                                'reason'   => $errMsg,
-                            ];
+                            $rfReason = (string) ($rf['failed_reason'] ?? '');
+                            $rfMin = $this->extractReserveQtyFromReason($rfReason);
+
+                            // Jika Shopee mewajibkan strictly > reserve (mis. "larger than 10"), naikkan +1 (11)
+                            if ($rfMin > 0 && ($campaignRetryStockByModel[$rfmId] ?? 0) <= $rfMin) {
+                                $matchingProd = $items->first(fn ($p) => (int) ($p->model_id ?? 0) === $rfmId);
+                                $locId = $matchingProd ? $this->extractLocationId($matchingProd) : null;
+                                $strictEntry = ['model_id' => $rfmId, 'stock' => $rfMin + 1];
+                                if ($locId) {
+                                    $strictEntry['location_id'] = $locId;
+                                }
+                                $strictRetryList[] = $strictEntry;
+                                $campaignRetryStockByModel[$rfmId] = $rfMin + 1;
+                            } else {
+                                $failedModelIds[] = $rfmId;
+                                $errMsg = $rfReason ?: 'Gagal mentokkan kuota campaign';
+                                $failedReasonByModel[$rfmId] = $errMsg;
+                                $failures[] = [
+                                    'item_id'  => $itemId,
+                                    'model_id' => $rfmId,
+                                    'reason'   => $errMsg,
+                                ];
+                            }
+                        }
+
+                        if (! empty($strictRetryList)) {
+                            $strictRes = $this->updateStockRawChunked($account, (int) $itemId, $strictRetryList);
+                            foreach ($strictRes['failure_list'] ?? [] as $sf) {
+                                $sfmId = (int) ($sf['model_id'] ?? 0);
+                                $failedModelIds[] = $sfmId;
+                                $errMsg = $sf['failed_reason'] ?? 'Gagal mentokkan kuota campaign';
+                                $failedReasonByModel[$sfmId] = $errMsg;
+                                $failures[] = [
+                                    'item_id'  => $itemId,
+                                    'model_id' => $sfmId,
+                                    'reason'   => $errMsg,
+                                ];
+                            }
                         }
                     } catch (\Throwable $re) {
                         foreach ($campaignRetryList as $cEntry) {
@@ -3683,16 +3731,19 @@ class ShopeeSyncService
                 foreach ($items as $product) {
                     $mId = (int) ($product->model_id ?? 0);
                     if (! in_array($mId, $failedModelIds, true)) {
-                        $reserved = (int) ($product->reserved_stock ?? 0);
+                        $wasRetried = in_array($mId, $campaignRetriedModelIds, true);
+                        $mentokStock = $wasRetried ? (int) ($campaignRetryStockByModel[$mId] ?? $product->reserved_stock ?? 0) : 0;
+                        $reserved = $wasRetried ? $mentokStock : (int) ($product->reserved_stock ?? 0);
                         $product->update([
                             'stock'               => 0,
+                            'reserved_stock'      => $reserved,
                             'locked_campaign_qty' => $reserved,
                             'was_campaign_locked' => $reserved > 0,
                             'last_synced_at'      => $now,
                         ]);
                         $pid = (int) $product->id;
                         $succeededIds[] = $pid;
-                        $zeroedStocks[$pid] = in_array($mId, $campaignRetriedModelIds, true) ? $reserved : 0;
+                        $zeroedStocks[$pid] = $mentokStock;
                         $successCount++;
                     } else {
                         $failedItems[(int) $product->id] = $failedReasonByModel[$mId] ?? 'Gagal update stok di Shopee';
