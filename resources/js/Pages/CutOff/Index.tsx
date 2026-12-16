@@ -85,6 +85,7 @@ interface CutOffOrderFinancialBreakdown {
 interface JlExcelRow {
   order_number: string;
   jl_number: string;
+  debet?: number | null;
 }
 
 interface JlMatchedItem {
@@ -95,6 +96,7 @@ interface JlMatchedItem {
   sku_utama: string | null;
   current_jl: string | null;
   new_jl: string;
+  debet?: number | null;
   order_status: string | null;
   is_changed: boolean;
 }
@@ -1415,6 +1417,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
         let headerRowIdx = -1;
         let headerOrderIdx = -1;
         let headerJlIdx = -1;
+        let headerDebetIdx = -1;
 
         for (let r = 0; r < Math.min(25, rows.length); r++) {
           const row = rows[r];
@@ -1430,6 +1433,9 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             if (/^(no\.?|nomor|data)?\s*(jl|jl_number|bukti|nomor_bukti|faktur)\b/i.test(cellVal)) {
               rowJlIdx = c;
             }
+            if (headerDebetIdx === -1 && /^(debet|debit)\b/i.test(cellVal)) {
+              headerDebetIdx = c;
+            }
           }
           if (rowOrderIdx !== -1 && rowJlIdx !== -1) {
             headerRowIdx = r;
@@ -1438,6 +1444,22 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             break;
           }
         }
+
+        const parsePiutangDebet = (rawVal: unknown): number | null => {
+          if (typeof rawVal === 'number' && !Number.isNaN(rawVal)) return rawVal;
+          const s = String(rawVal ?? '').replace(/\s+/g, '').trim();
+          if (!s) return null;
+          let cleaned = s;
+          if (/,\d{2}$/.test(cleaned)) {
+            cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+          } else if (/\.\d{2}$/.test(cleaned)) {
+            cleaned = cleaned.replace(/,/g, '');
+          } else {
+            cleaned = cleaned.replace(/[.,]/g, '');
+          }
+          const num = parseFloat(cleaned);
+          return Number.isNaN(num) ? null : num;
+        };
 
         const normalizeParsedOrderNo = (rawToken: string): string => {
           let cleaned = rawToken.replace(/KOL$/i, '').trim();
@@ -1512,7 +1534,8 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           }
 
           if (jl && orderNumber) {
-            extracted.push({ order_number: orderNumber, jl_number: jl });
+            const debetVal = headerDebetIdx !== -1 ? parsePiutangDebet(row[headerDebetIdx]) : null;
+            extracted.push({ order_number: orderNumber, jl_number: jl, debet: debetVal });
           }
         }
 
@@ -1566,6 +1589,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
         items: jlPreviewData.matched.map((m) => ({
           order_number: m.order_number,
           jl_number: m.new_jl,
+          debet: m.debet ?? null,
         })),
       },
       {

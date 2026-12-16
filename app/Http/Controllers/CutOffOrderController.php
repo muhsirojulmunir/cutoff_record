@@ -1175,6 +1175,7 @@ XML;
             'items'                => ['required', 'array', 'min:1'],
             'items.*.order_number' => ['required', 'string'],
             'items.*.jl_number'    => ['required', 'string'],
+            'items.*.debet'        => ['nullable', 'numeric'],
         ]);
 
         $items = $validated['items'];
@@ -1217,6 +1218,7 @@ XML;
                     'sku_utama'      => $db->sku_utama,
                     'current_jl'     => $currentJl,
                     'new_jl'         => $newJl,
+                    'debet'          => isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null,
                     'order_status'   => $db->order_status,
                     'is_changed'     => $isChanged,
                 ];
@@ -1253,7 +1255,10 @@ XML;
             'items'                => ['required', 'array', 'min:1'],
             'items.*.order_number' => ['required', 'string'],
             'items.*.jl_number'    => ['required', 'string'],
+            'items.*.debet'        => ['nullable', 'numeric'],
         ]);
+
+        \App\Models\ShopeeSettlement::ensureSchema();
 
         $items = $validated['items'];
         $updatedCount = 0;
@@ -1262,11 +1267,22 @@ XML;
             foreach ($items as $item) {
                 $orderNumber = strtoupper(trim((string) $item['order_number']));
                 $jlNumber    = trim((string) $item['jl_number']);
+                $debet       = isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null;
+
+                $updateCols = ['jl_number' => $jlNumber];
+                if ($debet !== null) {
+                    $updateCols['piutang_debet'] = $debet;
+                }
 
                 $affected = CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
-                    ->update([
-                        'jl_number' => $jlNumber,
-                    ]);
+                    ->update($updateCols);
+
+                $settlementCols = ['jl_number' => $jlNumber];
+                if ($debet !== null) {
+                    $settlementCols['bruto'] = $debet;
+                }
+                \App\Models\ShopeeSettlement::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                    ->update($settlementCols);
 
                 $updatedCount += $affected;
             }

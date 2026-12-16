@@ -78,7 +78,7 @@ export default function DualCalendarRangePicker({
   const [leftYear, setLeftYear] = useState<number>(defaultLeftYear);
   const [leftMonth, setLeftMonth] = useState<number>(defaultLeftMonth);
 
-  // Right month is always leftMonth + 1
+  // Right month is always leftMonth + !
   const rightYear = leftMonth === 11 ? leftYear + 1 : leftYear;
   const rightMonth = leftMonth === 11 ? 0 : leftMonth + 1;
 

@@ -56,6 +56,12 @@ Route::middleware('auth')->group(function () {
     Route::post('/sheet-approvals/{sheetApproval}/approve', [\App\Http\Controllers\SheetApprovalController::class, 'approve'])->name('sheet-approvals.approve');
     Route::post('/sheet-approvals/{sheetApproval}/reject', [\App\Http\Controllers\SheetApprovalController::class, 'reject'])->name('sheet-approvals.reject');
 
+    // Pelunasan SH Utama (PIC & Super Admin - Task Harian)
+    Route::get('/pelunasan-sh', [\App\Http\Controllers\ShopeeSettlementController::class, 'index'])->name('pelunasan-sh.index');
+    Route::post('/pelunasan-sh/import', [\App\Http\Controllers\ShopeeSettlementController::class, 'import'])->name('pelunasan-sh.import');
+    Route::post('/pelunasan-sh/sync-cutoff', [\App\Http\Controllers\ShopeeSettlementController::class, 'syncFromCutOff'])->name('pelunasan-sh.sync-cutoff');
+    Route::put('/pelunasan-sh/{shopeeSettlement}', [\App\Http\Controllers\ShopeeSettlementController::class, 'update'])->name('pelunasan-sh.update');
+
     // Retur Online (RETURAN ONLINE FIX)
     Route::get('/cut-off-returns', [CutOffReturnController::class, 'index'])->name('cut-off-returns.index');
     Route::post('/cut-off-returns', [CutOffReturnController::class, 'store'])->name('cut-off-returns.store');
