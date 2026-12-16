@@ -1629,6 +1629,29 @@ XML;
                     $oldStr = is_numeric($oldVal) && $targetField === 'est_net_income' ? (string) ((float) $oldVal) : trim((string) ($oldVal ?? ''));
                     $newStr = is_numeric($newVal) && $targetField === 'est_net_income' ? (string) ((float) $newVal) : trim((string) ($newVal ?? ''));
                     if ($oldStr === $newStr) {
+                        $existingPending = \App\Models\SheetChangeApproval::query()
+                            ->whereRaw('UPPER(TRIM(order_number)) = ?', [strtoupper($orderNumber)])
+                            ->where('status', 'pending')
+                            ->where('action_type', 'update')
+                            ->first();
+                        if ($existingPending) {
+                            $pPayload = is_array($existingPending->payload) ? $existingPending->payload : [];
+                            $pDiff = is_array($existingPending->diff) ? $existingPending->diff : [];
+                            unset($pPayload[$targetField], $pDiff[$targetField]);
+                            if (empty($pDiff)) {
+                                $existingPending->delete();
+                            } else {
+                                $cols = array_values(array_filter(
+                                    explode(',', (string) ($existingPending->edited_column ?? '')),
+                                    fn ($c) => $c !== '' && $c !== $editedCol
+                                ));
+                                $existingPending->update([
+                                    'edited_column' => !empty($cols) ? implode(',', $cols) : 'B-T',
+                                    'payload'       => $pPayload,
+                                    'diff'          => $pDiff,
+                                ]);
+                            }
+                        }
                         continue;
                     }
                     $updatePayload[$targetField] = $newVal;
