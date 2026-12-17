@@ -2222,7 +2222,7 @@ XML;
 
         $schemaCacheKey = 'cut_off_processed_at_schema_v2';
         $cleanupCacheKey = 'cut_off_processed_at_cleanup_v3';
-        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v4';
+        $corruptedCleanupKey = 'cut_off_corrupted_rj_jl_cleanup_v5';
         $hasSchemaCache = false;
         $hasCleanupCache = false;
         $hasCorruptedCleanupCache = false;
@@ -2556,7 +2556,11 @@ XML;
         if ($ch !== '' && (
             str_starts_with($ch, '#')
             || preg_match('/^(JL|RJ|DPP)[\/\-_]|^TEST\-/i', $ch) === 1
-            || in_array(strtolower($ch), ['tanggal', 'tgl', 'date', 'n/a', 'na', '-', '--', 'null', 'manual'], true)
+            || in_array(strtolower($ch), [
+                'tanggal', 'tgl', 'date', 'n/a', 'na', '-', '--', 'null', 'manual',
+                'transaksi masuk', 'transaksi keluar', 'transaksi selesai',
+                'penghasilan dari pesanan', 'penarikan dana',
+            ], true)
             || preg_match('/^\d+$/', $ch) === 1
             || preg_match('/^\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}$/', $ch) === 1
         )) {
@@ -2578,6 +2582,36 @@ XML;
 
         $hasDeletedAt = Schema::hasColumn('cut_off_orders', 'deleted_at');
         $nowStr = now('Asia/Jakarta')->format('Y-m-d H:i:s');
+
+        // Pulihkan channel pesanan valid yang terlanjur tertimpa 'Transaksi Masuk/Keluar/Selesai' dari tab lain
+        try {
+            $badChannelQuery = DB::table('cut_off_orders')
+                ->whereIn(DB::raw("LOWER(TRIM(COALESCE(channel, '')))"), [
+                    'transaksi masuk', 'transaksi keluar', 'transaksi selesai',
+                    'penghasilan dari pesanan', 'penarikan dana',
+                ]);
+            if ($hasDeletedAt) {
+                $badChannelQuery->whereNull('deleted_at');
+            }
+            $badChannelRows = $badChannelQuery->get(['id', 'order_number']);
+            foreach ($badChannelRows as $bRow) {
+                $ord = trim((string) ($bRow->order_number ?? ''));
+                if ($ord === '' || self::isCorruptedOrderRow($ord, '')) {
+                    continue;
+                }
+                $restoredChannel = preg_match('/^5\d{15,}$/', $ord) === 1
+                    ? 'TT'
+                    : (str_starts_with($ord, '2-') ? 'SH_KOL' : 'SH');
+                DB::table('cut_off_orders')
+                    ->where('id', $bRow->id)
+                    ->update(['channel' => $restoredChannel, 'updated_at' => $nowStr]);
+            }
+            if ($badChannelRows->isNotEmpty()) {
+                CutOffOrder::bumpCacheVersion();
+            }
+        } catch (\Throwable $e) {
+            Log::warning('softDeleteCorruptedImportRows bad channel repair notice: ' . $e->getMessage());
+        }
         $query = DB::table('cut_off_orders');
         if ($hasDeletedAt) {
             $query->whereNull('deleted_at');
