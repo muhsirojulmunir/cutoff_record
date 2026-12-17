@@ -325,6 +325,58 @@ function isEligibleGiftDate(dateStr: string | null | undefined): boolean {
   return key !== null && key >= GIFT_ELIGIBLE_MIN_DATE;
 }
 
+function extractShoeSize(sku?: string | null, variation?: string | null): number | null {
+  // 1. Cek dari SKU (buang kode item 6+ digit di belakang setelah underscore)
+  if (sku) {
+    const skuClean = sku.replace(/_\d{5,}$/g, '').trim();
+    const skuMatches = Array.from(skuClean.matchAll(/(?:^|[-_\s])(\d{2})(?=$|[-_\s])/g));
+    for (let i = skuMatches.length - 1; i >= 0; i--) {
+      const sz = parseInt(skuMatches[i][1], 10);
+      if (sz >= 18 && sz <= 47) return sz;
+    }
+  }
+  // 2. Fallback cek dari variasi (abaikan ukuran cm dan rentang umur)
+  if (variation) {
+    const varClean = variation
+      .replace(/\([^)]*cm[^)]*\)/gi, ' ')
+      .replace(/\d+(?:[.,]\d+)?\s*cm/gi, ' ')
+      .replace(/\d+\s*-\s*\d+\s*(?:thn|tahun)/gi, ' ');
+    const varMatches = Array.from(varClean.matchAll(/(?:^|[\s,/-])(\d{2})(?=$|[\s,(/-])/g));
+    for (let i = varMatches.length - 1; i >= 0; i--) {
+      const sz = parseInt(varMatches[i][1], 10);
+      if (sz >= 18 && sz <= 47) return sz;
+    }
+  }
+  return null;
+}
+
+function isOrderEligibleForGiftBadge(
+  order: CutOffOrder,
+  displayDate: string | null | undefined,
+  isCancelled: boolean
+): boolean {
+  if (isCancelled || order.gift_enabled) return false;
+  if (!isEligibleGiftDate(displayDate)) return false;
+  if (Number(order.est_net_income ?? 0) < 145000) return false;
+
+  const isSchoolShoe = (text: string) => /\b(sekolah|school)\b/i.test(text);
+  const items = order.financial_breakdown?.items;
+
+  if (Array.isArray(items) && items.length > 0) {
+    return items.some((item) => {
+      const title = `${item.name ?? ''} ${order.product_name ?? ''} ${item.variation ?? ''}`;
+      if (!isSchoolShoe(title)) return false;
+      const sz = extractShoeSize(item.sku, item.variation);
+      return sz !== null && sz >= 30 && sz <= 37;
+    });
+  }
+
+  const title = `${order.product_name ?? ''} ${order.variation_name ?? ''}`;
+  if (!isSchoolShoe(title)) return false;
+  const sz = extractShoeSize(order.sku_utama, order.variation_name);
+  return sz !== null && sz >= 30 && sz <= 37;
+}
+
 function getDailyDividerLabel(
   dateStr: string | null | undefined,
   prevDateStr: string | null | undefined,
@@ -2802,7 +2854,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                             {order.gift_sku ? order.gift_sku : 'SKU belum diisi'}
                           </span>
                         </div>
-                      ) : !isCancelled && isEligibleGiftDate(displayDate) && Number(order.est_net_income ?? 0) >= 145000 ? (
+                      ) : isOrderEligibleForGiftBadge(order, displayDate, isCancelled) ? (
                         <div className="pt-1">
                           <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
                             Layak Gift (≥ Rp 145rb)
@@ -3292,7 +3344,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                                 {order.gift_sku ? order.gift_sku : 'SKU gift belum diisi'}
                               </span>
                             </div>
-                          ) : !isCancelled && isEligibleGiftDate(displayDate) && Number(order.est_net_income ?? 0) >= 145000 ? (
+                          ) : isOrderEligibleForGiftBadge(order, displayDate, isCancelled) ? (
                             <div className="mt-1">
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
                                 Layak Gift (≥ 145rb)
