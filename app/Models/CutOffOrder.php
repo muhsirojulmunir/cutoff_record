@@ -32,6 +32,7 @@ class CutOffOrder extends Model
         'gift_name',
         'gift_sku',
         'gift_variant',
+        'gift_jl_number',
         'buyer_username',
         'shipping_courier',
         'payment_method',

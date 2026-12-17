@@ -1172,11 +1172,15 @@ XML;
      */
     public function previewImportJl(Request $request): JsonResponse
     {
+        $this->ensureGiftColumnsReady();
+
         $validated = $request->validate([
-            'items'                => ['required', 'array', 'min:1'],
-            'items.*.order_number' => ['required', 'string'],
-            'items.*.jl_number'    => ['required', 'string'],
-            'items.*.debet'        => ['nullable', 'numeric'],
+            'items'                  => ['required', 'array', 'min:1'],
+            'items.*.order_number'   => ['required', 'string'],
+            'items.*.jl_number'      => ['required', 'string'],
+            'items.*.debet'          => ['nullable', 'numeric'],
+            'items.*.gift_jl_number' => ['nullable', 'string', 'max:100'],
+            'items.*.gift_debet'     => ['nullable', 'numeric'],
         ]);
 
         $items = $validated['items'];
@@ -1190,7 +1194,7 @@ XML;
         if (! empty($orderNumbersUpper)) {
             $dbOrders = CutOffOrder::query()
                 ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $orderNumbersUpper)
-                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'jl_number', 'order_status'])
+                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'jl_number', 'gift_jl_number', 'gift_enabled', 'order_status'])
                 ->keyBy(fn ($o) => strtoupper(trim((string) $o->order_number)));
         }
 
@@ -1199,29 +1203,37 @@ XML;
         $totalChanged = 0;
 
         foreach ($items as $item) {
-            $orderNo = trim((string) $item['order_number']);
-            $orderKey = strtoupper($orderNo);
-            $newJl   = trim((string) $item['jl_number']);
+            $orderNo   = trim((string) $item['order_number']);
+            $orderKey  = strtoupper($orderNo);
+            $newJl     = trim((string) $item['jl_number']);
+            $newGiftJl = isset($item['gift_jl_number']) && trim((string) $item['gift_jl_number']) !== ''
+                ? trim((string) $item['gift_jl_number'])
+                : null;
 
             if (isset($dbOrders[$orderKey])) {
                 $db = $dbOrders[$orderKey];
                 $currentJl = $db->jl_number !== null ? trim((string) $db->jl_number) : null;
-                $isChanged = ($currentJl !== $newJl);
+                $currentGiftJl = $db->gift_jl_number !== null ? trim((string) $db->gift_jl_number) : null;
+                $isChanged = ($currentJl !== $newJl) || ($newGiftJl !== null && $currentGiftJl !== $newGiftJl);
                 if ($isChanged) {
                     $totalChanged++;
                 }
 
                 $matched[] = [
-                    'id'             => $db->id,
-                    'order_number'   => $db->order_number,
-                    'channel'        => $db->channel,
-                    'buyer_username' => $db->buyer_username,
-                    'sku_utama'      => $db->sku_utama,
-                    'current_jl'     => $currentJl,
-                    'new_jl'         => $newJl,
-                    'debet'          => isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null,
-                    'order_status'   => $db->order_status,
-                    'is_changed'     => $isChanged,
+                    'id'              => $db->id,
+                    'order_number'    => $db->order_number,
+                    'channel'         => $db->channel,
+                    'buyer_username'  => $db->buyer_username,
+                    'sku_utama'       => $db->sku_utama,
+                    'current_jl'      => $currentJl,
+                    'new_jl'          => $newJl,
+                    'current_gift_jl' => $currentGiftJl,
+                    'new_gift_jl'     => $newGiftJl,
+                    'debet'           => isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null,
+                    'gift_debet'      => isset($item['gift_debet']) && $item['gift_debet'] !== null ? (float) $item['gift_debet'] : null,
+                    'gift_enabled'    => (bool) ($db->gift_enabled ?? false),
+                    'order_status'    => $db->order_status,
+                    'is_changed'      => $isChanged,
                 ];
             } else {
                 $unmatched[] = [
@@ -1252,11 +1264,14 @@ XML;
             abort(403, 'Akses ditolak. Akun Direktur / Management hanya memiliki izin melihat data (read-only).');
         }
 
+        $this->ensureGiftColumnsReady();
+
         $validated = $request->validate([
-            'items'                => ['required', 'array', 'min:1'],
-            'items.*.order_number' => ['required', 'string'],
-            'items.*.jl_number'    => ['required', 'string'],
-            'items.*.debet'        => ['nullable', 'numeric'],
+            'items'                  => ['required', 'array', 'min:1'],
+            'items.*.order_number'   => ['required', 'string'],
+            'items.*.jl_number'      => ['required', 'string'],
+            'items.*.debet'          => ['nullable', 'numeric'],
+            'items.*.gift_jl_number' => ['nullable', 'string', 'max:100'],
         ]);
 
         \App\Models\ShopeeSettlement::ensureSchema();
@@ -1266,13 +1281,19 @@ XML;
 
         DB::transaction(function () use ($items, &$updatedCount) {
             foreach ($items as $item) {
-                $orderNumber = strtoupper(trim((string) $item['order_number']));
-                $jlNumber    = trim((string) $item['jl_number']);
-                $debet       = isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null;
+                $orderNumber  = strtoupper(trim((string) $item['order_number']));
+                $jlNumber     = trim((string) $item['jl_number']);
+                $debet        = isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null;
+                $giftJlNumber = isset($item['gift_jl_number']) && trim((string) $item['gift_jl_number']) !== ''
+                    ? trim((string) $item['gift_jl_number'])
+                    : null;
 
                 $updateCols = ['jl_number' => $jlNumber];
                 if ($debet !== null) {
                     $updateCols['piutang_debet'] = $debet;
+                }
+                if ($giftJlNumber !== null) {
+                    $updateCols['gift_jl_number'] = $giftJlNumber;
                 }
 
                 $affected = CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
@@ -1313,7 +1334,10 @@ XML;
             return;
         }
 
-        if (Schema::hasColumn('cut_off_orders', 'gift_enabled')) {
+        if (
+            Schema::hasColumn('cut_off_orders', 'gift_enabled')
+            && Schema::hasColumn('cut_off_orders', 'gift_jl_number')
+        ) {
             return;
         }
 
@@ -1330,6 +1354,9 @@ XML;
                 }
                 if (! Schema::hasColumn('cut_off_orders', 'gift_variant')) {
                     $table->string('gift_variant', 200)->nullable();
+                }
+                if (! Schema::hasColumn('cut_off_orders', 'gift_jl_number')) {
+                    $table->string('gift_jl_number', 100)->nullable()->index();
                 }
             });
         } catch (\Throwable) {
@@ -1379,10 +1406,11 @@ XML;
                     ]);
                 } else {
                     $order->update([
-                        'gift_enabled' => false,
-                        'gift_name'    => null,
-                        'gift_sku'     => null,
-                        'gift_variant' => null,
+                        'gift_enabled'   => false,
+                        'gift_name'      => null,
+                        'gift_sku'       => null,
+                        'gift_variant'   => null,
+                        'gift_jl_number' => null,
                     ]);
                 }
                 $updated++;
@@ -2533,7 +2561,7 @@ XML;
                     'no'                 => $no++,
                     'toko'               => $tokoLabel,
                     'no_pesanan'         => (string) $order->order_number,
-                    'jl_number'          => (string) ($order->jl_number ?? ''),
+                    'jl_number'          => (string) ($order->gift_jl_number ?: ($order->jl_number ?? '')),
                     'nama_barang'        => $giftVariant,
                     'raw_product_name'   => $giftName,
                     'sku_utama'          => $giftSku,

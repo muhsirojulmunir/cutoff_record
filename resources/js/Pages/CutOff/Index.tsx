@@ -48,6 +48,7 @@ interface CutOffOrder {
   gift_name?: string | null;
   gift_sku?: string | null;
   gift_variant?: string | null;
+  gift_jl_number?: string | null;
   financial_breakdown?: CutOffOrderFinancialBreakdown | null;
 }
 
@@ -120,6 +121,8 @@ interface JlExcelRow {
   order_number: string;
   jl_number: string;
   debet?: number | null;
+  gift_jl_number?: string | null;
+  gift_debet?: number | null;
 }
 
 interface JlMatchedItem {
@@ -130,7 +133,11 @@ interface JlMatchedItem {
   sku_utama: string | null;
   current_jl: string | null;
   new_jl: string;
+  current_gift_jl?: string | null;
+  new_gift_jl?: string | null;
   debet?: number | null;
+  gift_debet?: number | null;
+  gift_enabled?: boolean;
   order_status: string | null;
   is_changed: boolean;
 }
@@ -1659,9 +1666,20 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           }
         }
 
+        // Default aturan Kartu Piutang:
+        // Jika 1 No. Pesanan muncul >1 kali dengan No. JL berbeda:
+        // - Baris ATAS (pertama) = No. JL Utama + Debet Utama (Bruto)
+        // - Baris BAWAH (berikutnya) = No. JL Gift
         const uniqueMap = new Map<string, JlExcelRow>();
         for (const item of extracted) {
-          uniqueMap.set(item.order_number.trim().toUpperCase(), item);
+          const key = item.order_number.trim().toUpperCase();
+          const existing = uniqueMap.get(key);
+          if (!existing) {
+            uniqueMap.set(key, { ...item, gift_jl_number: null, gift_debet: null });
+          } else if (existing.jl_number.trim().toUpperCase() !== item.jl_number.trim().toUpperCase()) {
+            existing.gift_jl_number = item.jl_number;
+            existing.gift_debet = item.debet ?? null;
+          }
         }
         const unique = Array.from(uniqueMap.values());
 
@@ -1699,6 +1717,32 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     reader.readAsArrayBuffer(file);
   }
 
+  function handleSwapJlRow(orderNumber: string) {
+    setJlPreviewData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        matched: prev.matched.map((m) => {
+          if (m.order_number !== orderNumber || !m.new_gift_jl) return m;
+          const swappedMainJl = m.new_gift_jl;
+          const swappedGiftJl = m.new_jl;
+          const swappedMainDebet = m.gift_debet ?? null;
+          const swappedGiftDebet = m.debet ?? null;
+          return {
+            ...m,
+            new_jl: swappedMainJl,
+            new_gift_jl: swappedGiftJl,
+            debet: swappedMainDebet,
+            gift_debet: swappedGiftDebet,
+            is_changed:
+              (m.current_jl ?? null) !== swappedMainJl ||
+              (m.current_gift_jl ?? null) !== swappedGiftJl,
+          };
+        }),
+      };
+    });
+  }
+
   function handleSubmitImportJl() {
     if (!jlPreviewData || jlPreviewData.matched.length === 0) return;
     setIsSubmittingJl(true);
@@ -1710,6 +1754,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           order_number: m.order_number,
           jl_number: m.new_jl,
           debet: m.debet ?? null,
+          gift_jl_number: m.new_gift_jl ?? null,
         })),
       },
       {
@@ -3260,6 +3305,14 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                               )}
                             </div>
                           )}
+                          {order.gift_jl_number && (
+                            <p
+                              className="font-semibold text-[10px] text-emerald-700 truncate mt-0.5"
+                              title={`No. JL Gift: ${order.gift_jl_number}`}
+                            >
+                              Gift: {order.gift_jl_number}
+                            </p>
+                          )}
                           {order.buyer_username && (
                             <p className="text-slate-500 font-sans text-[11px] truncate mt-0.5" title={order.buyer_username}>
                               @{order.buyer_username}
@@ -4444,6 +4497,19 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                   </div>
                 </div>
 
+                {/* Banner info jika ada pesanan yang memiliki 2 No. JL (Utama + Gift) */}
+                {jlPreviewData.matched.some((m) => Boolean(m.new_gift_jl)) && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2.5">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold shrink-0 mt-0.5">
+                      2 JL Terdeteksi
+                    </span>
+                    <p className="leading-relaxed">
+                      Ditemukan <strong>{jlPreviewData.matched.filter((m) => Boolean(m.new_gift_jl)).length} pesanan</strong> dengan 2 No. JL di Excel.
+                      Default: <strong>baris atas = No. JL Utama</strong> (Debet masuk Bruto) dan <strong>baris bawah = No. JL Gift</strong>. Klik <strong>Tukar</strong> jika posisi perlu dibalik.
+                    </p>
+                  </div>
+                )}
+
                 {/* Filter Tabs & Search */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1">
                   <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs">
@@ -4529,9 +4595,43 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                             </td>
                             <td className="py-2.5 px-3 font-mono text-slate-600">
                               {'current_jl' in item && item.current_jl ? item.current_jl : <span className="text-slate-400">— Kosong</span>}
+                              {'current_gift_jl' in item && item.current_gift_jl && (
+                                <span className="block text-[10px] text-emerald-700 mt-0.5">
+                                  Gift: {item.current_gift_jl}
+                                </span>
+                              )}
                             </td>
-                            <td className="py-2.5 px-3 font-mono font-bold text-blue-700">
-                              {'new_jl' in item ? item.new_jl : item.jl_number}
+                            <td className="py-2.5 px-3 font-mono">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-blue-700">
+                                  {'new_jl' in item ? item.new_jl : item.jl_number}
+                                </span>
+                                {'debet' in item && item.debet !== null && item.debet !== undefined && (
+                                  <span className="text-[10px] font-sans font-semibold text-slate-500">
+                                    ({formatRupiah(item.debet)})
+                                  </span>
+                                )}
+                              </div>
+                              {'new_gift_jl' in item && item.new_gift_jl && (
+                                <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                                    Gift: {item.new_gift_jl}
+                                  </span>
+                                  {item.gift_debet !== null && item.gift_debet !== undefined && (
+                                    <span className="text-[10px] font-sans text-slate-500">
+                                      ({formatRupiah(item.gift_debet)})
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSwapJlRow(item.order_number)}
+                                    className="px-1.5 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-sans text-[10px] font-semibold cursor-pointer"
+                                    title="Tukar posisi No. JL Utama dan No. JL Gift"
+                                  >
+                                    Tukar ⇅
+                                  </button>
+                                </div>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-center whitespace-nowrap">
                               {'is_changed' in item ? (
