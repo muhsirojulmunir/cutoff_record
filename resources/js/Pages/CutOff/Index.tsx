@@ -44,7 +44,41 @@ interface CutOffOrder {
   management_resolved_at?: string | null;
   management_resolved_by_name?: string | null;
   management_resolved_note?: string | null;
+  gift_enabled?: boolean;
+  gift_name?: string | null;
+  gift_sku?: string | null;
+  gift_variant?: string | null;
   financial_breakdown?: CutOffOrderFinancialBreakdown | null;
+}
+
+interface GiftPreviewMatchedItem {
+  id: number;
+  order_number: string;
+  channel: string;
+  buyer_username: string | null;
+  sku_utama: string | null;
+  current_gift: string | null;
+  new_gift_name: string;
+  new_gift_sku: string;
+  new_gift_variant: string;
+  is_changed: boolean;
+}
+
+interface GiftPreviewUnmatchedItem {
+  order_number: string;
+  gift_sku: string;
+  gift_variant: string;
+  reason: string;
+}
+
+interface GiftPreviewResult {
+  success: boolean;
+  total_excel: number;
+  total_matched: number;
+  total_unmatched: number;
+  total_changed: number;
+  matched: GiftPreviewMatchedItem[];
+  unmatched: GiftPreviewUnmatchedItem[];
 }
 
 interface ReviewSummary {
@@ -738,6 +772,33 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
   const [isLiveActive, setIsLiveActive] = useState(true);
   const [liveCountdown, setLiveCountdown] = useState(30);
   const [currentTimeMs, setCurrentTimeMs] = useState(() => Date.now());
+
+  // Gift Feature State (Pilih Massal, Export Gift, Import Gift Preview)
+  const todayLocalYmd = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }, []);
+  const [selectedGiftOrderIds, setSelectedGiftOrderIds] = useState<number[]>([]);
+  const [isGiftBulkModalOpen, setIsGiftBulkModalOpen] = useState(false);
+  const [giftBulkName, setGiftBulkName] = useState('VIRGO');
+  const [isSavingBulkGift, setIsSavingBulkGift] = useState(false);
+
+  const [isExportGiftModalOpen, setIsExportGiftModalOpen] = useState(false);
+  const [exportGiftPlatform, setExportGiftPlatform] = useState<'shopee' | 'tiktok'>('shopee');
+  const [exportGiftDateFrom, setExportGiftDateFrom] = useState(todayLocalYmd);
+  const [exportGiftDateTo, setExportGiftDateTo] = useState(todayLocalYmd);
+  const [exportGiftOnlyGift, setExportGiftOnlyGift] = useState(false);
+  const [isExportingGift, setIsExportingGift] = useState(false);
+  const [exportGiftError, setExportGiftError] = useState<string | null>(null);
+
+  const [isImportGiftModalOpen, setIsImportGiftModalOpen] = useState(false);
+  const [giftImportFile, setGiftImportFile] = useState<File | null>(null);
+  const [isParsingGift, setIsParsingGift] = useState(false);
+  const [isSubmittingGift, setIsSubmittingGift] = useState(false);
+  const [giftPreviewData, setGiftPreviewData] = useState<GiftPreviewResult | null>(null);
 
   // Menu Dropdown "Aksi Lainnya" State
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
@@ -1631,6 +1692,268 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     return list;
   }, [jlPreviewData, jlFilterTab, jlSearchQuery]);
 
+  // Helper seleksi Gift massal (hanya pesanan tidak batal)
+  const selectableGiftIds = useMemo(() => {
+    return orderList
+      .filter((o) => {
+        const st = (o.order_status ?? '').toLowerCase();
+        return !st.includes('batal') && !st.includes('cancel');
+      })
+      .map((o) => o.id);
+  }, [orderList]);
+
+  const allVisibleGiftSelected =
+    selectableGiftIds.length > 0 &&
+    selectableGiftIds.every((id) => selectedGiftOrderIds.includes(id));
+
+  function toggleSelectGiftOrder(id: number) {
+    setSelectedGiftOrderIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAllGiftOrders() {
+    if (allVisibleGiftSelected) {
+      setSelectedGiftOrderIds((prev) => prev.filter((id) => !selectableGiftIds.includes(id)));
+    } else {
+      setSelectedGiftOrderIds((prev) => Array.from(new Set([...prev, ...selectableGiftIds])));
+    }
+  }
+
+  function handleBulkGiftSubmit(enabled: boolean) {
+    if (selectedGiftOrderIds.length === 0) return;
+    setIsSavingBulkGift(true);
+    router.post(
+      '/cut-off-orders/gift/bulk',
+      {
+        order_ids: selectedGiftOrderIds,
+        enabled,
+        gift_name: enabled ? (giftBulkName.trim() || 'VIRGO') : null,
+      },
+      {
+        preserveScroll: true,
+        onSuccess: () => {
+          setSelectedGiftOrderIds([]);
+          setIsGiftBulkModalOpen(false);
+        },
+        onFinish: () => {
+          setIsSavingBulkGift(false);
+        },
+      }
+    );
+  }
+
+  async function handleExportGift() {
+    setExportGiftError(null);
+    setIsExportingGift(true);
+    try {
+      const params = new URLSearchParams({
+        platform: exportGiftPlatform,
+        date_from: exportGiftDateFrom,
+        date_to: exportGiftDateTo,
+        only_gift: exportGiftOnlyGift ? '1' : '0',
+      });
+      const response = await fetch(`/cut-off-orders/export-gift?${params.toString()}`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.message || `Gagal export gift (HTTP ${response.status})`);
+      }
+      if (!Array.isArray(data.rows) || data.rows.length === 0) {
+        setExportGiftError('Tidak ada data pesanan yang cocok pada rentang tanggal tersebut.');
+        return;
+      }
+
+      const aoa = [data.headers, ...data.rows];
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, exportGiftPlatform === 'shopee' ? 'Shopee Gift' : 'TikTok Gift');
+      XLSX.writeFile(wb, data.file_name || `Export_Gift_${exportGiftPlatform.toUpperCase()}.xlsx`);
+      setIsExportGiftModalOpen(false);
+    } catch (err: any) {
+      setExportGiftError(err?.message || 'Gagal mengunduh file Export Gift.');
+    } finally {
+      setIsExportingGift(false);
+    }
+  }
+
+  function handleGiftFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setGiftImportFile(file);
+    setGiftPreviewData(null);
+    setIsParsingGift(true);
+
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      try {
+        const buffer = evt.target?.result;
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[sheetName];
+        const rows = XLSX.utils.sheet_to_json<any[]>(worksheet, { header: 1, defval: '' });
+
+        if (!rows || rows.length < 2) {
+          alert('File Excel kosong atau tidak memiliki data.');
+          setIsParsingGift(false);
+          return;
+        }
+
+        // Cari baris header (maksimal 10 baris pertama)
+        let headerRowIdx = 0;
+        let orderCol = -1;
+        let skuCol = -1;
+        let prodCol = -1;
+        let varCol = -1;
+        let priceCols: number[] = [];
+
+        for (let r = 0; r < Math.min(10, rows.length); r++) {
+          const row = rows[r] || [];
+          const normalized = row.map((cell) => String(cell ?? '').trim().toLowerCase());
+          const foundOrder = normalized.findIndex(
+            (h) => h === 'no. pesanan' || h === 'no pesanan' || h === 'order id' || h === 'order_number'
+          );
+          if (foundOrder !== -1) {
+            headerRowIdx = r;
+            orderCol = foundOrder;
+            skuCol = normalized.findIndex(
+              (h) => h === 'nomor referensi sku' || h === 'seller sku' || h === 'sku gift' || h === 'sku'
+            );
+            prodCol = normalized.findIndex(
+              (h) => h === 'nama produk' || h === 'product name' || h === 'nama barang' || h === 'gift'
+            );
+            varCol = normalized.findIndex(
+              (h) => h === 'nama variasi' || h === 'variation' || h === 'variasi'
+            );
+            priceCols = normalized
+              .map((h, idx) =>
+                [
+                  'harga awal',
+                  'harga setelah diskon',
+                  'total harga produk',
+                  'sku subtotal after discount',
+                  'order amount',
+                  'total pembayaran',
+                  'est bersih',
+                ].includes(h)
+                  ? idx
+                  : -1
+              )
+              .filter((idx) => idx !== -1);
+            break;
+          }
+        }
+
+        if (orderCol === -1) {
+          alert('Kolom "No. Pesanan" atau "Order ID" tidak ditemukan di file Excel.');
+          setIsParsingGift(false);
+          return;
+        }
+
+        const parseExcelMoney = (val: any): number => {
+          if (typeof val === 'number') return val;
+          const cleaned = String(val ?? '')
+            .replace(/[^0-9,.-]/g, '')
+            .replace(/\.(?=\d{3}(\D|$))/g, '')
+            .replace(',', '.');
+          const n = parseFloat(cleaned);
+          return isNaN(n) ? 0 : n;
+        };
+
+        const extractedMap = new Map<string, { order_number: string; gift_name: string; gift_sku: string; gift_variant: string }>();
+
+        for (let r = headerRowIdx + 1; r < rows.length; r++) {
+          const row = rows[r] || [];
+          const orderNo = String(row[orderCol] ?? '').trim();
+          if (!orderNo) continue;
+
+          const skuVal = skuCol >= 0 ? String(row[skuCol] ?? '').trim() : '';
+          const prodVal = prodCol >= 0 ? String(row[prodCol] ?? '').trim() : '';
+          const varVal = varCol >= 0 ? String(row[varCol] ?? '').trim() : '';
+
+          // Deteksi baris Gift: seluruh kolom harga/nominal = 0 (ciri khas baris gift hasil Export Gift)
+          const isZeroPriceRow =
+            priceCols.length > 0
+              ? priceCols.every((cIdx) => Math.abs(parseExcelMoney(row[cIdx])) < 0.01)
+              : /virgo|gift/i.test(`${skuVal} ${prodVal} ${varVal}`);
+
+          if (!isZeroPriceRow) continue;
+          if (!skuVal && !prodVal && !varVal) continue;
+
+          extractedMap.set(orderNo.toUpperCase(), {
+            order_number: orderNo,
+            gift_name: prodVal || 'VIRGO',
+            gift_sku: skuVal,
+            gift_variant: varVal || prodVal || 'VIRGO',
+          });
+        }
+
+        const items = Array.from(extractedMap.values());
+        if (items.length === 0) {
+          alert('Tidak ditemukan baris Gift (nominal Rp 0) pada file Excel ini. Pastikan menggunakan file dari Export Gift.');
+          setIsParsingGift(false);
+          return;
+        }
+
+        const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
+        const response = await fetch('/cut-off-orders/import-gift/preview', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-CSRF-TOKEN': csrfToken,
+          },
+          body: JSON.stringify({ items }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Gagal memuat preview Gift dari server: HTTP ${response.status}`);
+        }
+
+        const data: GiftPreviewResult = await response.json();
+        setGiftPreviewData(data);
+      } catch (err: any) {
+        alert(err?.message || 'Gagal memproses file Excel Gift.');
+      } finally {
+        setIsParsingGift(false);
+      }
+    };
+
+    reader.readAsArrayBuffer(file);
+  }
+
+  function handleSubmitImportGift() {
+    if (!giftPreviewData || giftPreviewData.matched.length === 0) return;
+    setIsSubmittingGift(true);
+    router.post(
+      '/cut-off-orders/import-gift',
+      {
+        items: giftPreviewData.matched.map((m) => ({
+          order_number: m.order_number,
+          gift_name: m.new_gift_name,
+          gift_sku: m.new_gift_sku,
+          gift_variant: m.new_gift_variant,
+        })),
+      },
+      {
+        preserveScroll: true,
+        onSuccess: () => {
+          setIsImportGiftModalOpen(false);
+          setGiftPreviewData(null);
+          setGiftImportFile(null);
+          setIsSubmittingGift(false);
+        },
+        onError: () => {
+          setIsSubmittingGift(false);
+        },
+      }
+    );
+  }
+
   // Live Monitor Pill to place in top header navbar beside Super Admin
   const liveMonitorButton = (
     <button
@@ -1746,6 +2069,39 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                     <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m3.75 9v6m3-3H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
                   </svg>
                   Import No. JL
+                </button>
+
+                {/* Export Gift */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportGiftError(null);
+                    setIsExportGiftModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                  title="Export Excel pesanan Shopee / TikTok lengkap dengan baris Gift (nominal 0)"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-4 h-4 text-emerald-600">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H5.25a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V21m-8.625-9.75h18c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125h-18c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
+                  </svg>
+                  Export Gift
+                </button>
+
+                {/* Import Gift */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGiftImportFile(null);
+                    setGiftPreviewData(null);
+                    setIsImportGiftModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                  title="Import Excel Gift yang sudah dilengkapi SKU & ukuran oleh admin (dengan Preview)"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="w-4 h-4 text-amber-600">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                  </svg>
+                  Import Gift
                 </button>
 
                 {/* Tambah Pesanan Manual */}
@@ -2263,6 +2619,49 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
 
         {/* Data Container: Mobile Cards (HP) + Desktop Table (Laptop) */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          {/* Bulk Selection Action Bar untuk Dapat Gift / Hapus Gift */}
+          {canManage && selectedGiftOrderIds.length > 0 && (
+            <div className="px-4 py-3 bg-[#0B132B] text-white flex flex-wrap items-center justify-between gap-3 border-b border-slate-800">
+              <div className="flex items-center gap-2.5 text-xs">
+                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold">
+                  {selectedGiftOrderIds.length}
+                </span>
+                <span className="font-semibold">pesanan dipilih untuk pengaturan Gift</span>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGiftBulkName('VIRGO');
+                    setIsGiftBulkModalOpen(true);
+                  }}
+                  disabled={isSavingBulkGift}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H5.25a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V21m-8.625-9.75h18c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125h-18c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
+                  </svg>
+                  Dapat Gift ({selectedGiftOrderIds.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBulkGiftSubmit(false)}
+                  disabled={isSavingBulkGift}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Hapus Gift
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedGiftOrderIds([])}
+                  disabled={isSavingBulkGift}
+                  className="px-2.5 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 text-xs font-medium transition-colors cursor-pointer"
+                >
+                  Batal Pilih
+                </button>
+              </div>
+            </div>
+          )}
           {/* Mobile Card List (< md screens) */}
           <div className="md:hidden divide-y divide-slate-100">
             {orderList.length === 0 ? (
@@ -2312,6 +2711,16 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                     {/* Top Row: No, Channel, Time, Status */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
+                        {canManage && (
+                          <input
+                            type="checkbox"
+                            disabled={isCancelled}
+                            checked={selectedGiftOrderIds.includes(order.id)}
+                            onChange={() => toggleSelectGiftOrder(order.id)}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-30"
+                            aria-label={`Pilih pesanan ${order.order_number} untuk Gift`}
+                          />
+                        )}
                         <span className="text-[11px] font-bold text-slate-400">#{rowNumber}</span>
                         <span className="inline-block px-2 py-0.5 rounded-md bg-[#0B132B] text-white font-bold text-[10px]">
                           {order.channel}
@@ -2377,6 +2786,22 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                           )}
                         </div>
                       )}
+                      {order.gift_enabled ? (
+                        <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 font-bold text-emerald-900">
+                            GIFT: {order.gift_variant || order.gift_name || 'VIRGO'}
+                          </span>
+                          <span className="font-mono text-emerald-800">
+                            {order.gift_sku ? order.gift_sku : 'SKU belum diisi'}
+                          </span>
+                        </div>
+                      ) : !isCancelled && Number(order.est_net_income ?? 0) >= 145000 ? (
+                        <div className="pt-1">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+                            Layak Gift (≥ Rp 145rb)
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
 
                     {/* Financial + Action Row */}
@@ -2514,6 +2939,17 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-900 text-white font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap">
+                  {canManage && (
+                    <th className="py-2.5 px-2 text-center w-9">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleGiftSelected}
+                        onChange={toggleSelectAllGiftOrders}
+                        className="w-3.5 h-3.5 rounded border-slate-500 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        title="Pilih semua pesanan di halaman ini untuk Gift"
+                      />
+                    </th>
+                  )}
                   <th className="py-2.5 px-2 text-center w-10">No</th>
                   <th className="py-2.5 px-3">Toko & Tanggal</th>
                   <th className="py-2.5 px-3">Pesanan & Pengiriman</th>
@@ -2536,7 +2972,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
               <tbody className="divide-y divide-slate-100">
                 {orderList.length === 0 ? (
                   <tr>
-                    <td colSpan={showAksiColumn ? 9 : 8} className="py-16 text-center">
+                    <td colSpan={(showAksiColumn ? 9 : 8) + (canManage ? 1 : 0)} className="py-16 text-center">
                       <div className="max-w-md mx-auto flex flex-col items-center">
                         <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 mb-3">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
@@ -2602,7 +3038,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                       <React.Fragment key={order.id}>
                       {dayDividerLabel && (
                         <tr className="bg-slate-100/95 border-y-2 border-slate-300 border-l-4 border-l-blue-600">
-                          <td colSpan={showAksiColumn ? 9 : 8} className="px-4 py-3">
+                          <td colSpan={(showAksiColumn ? 9 : 8) + (canManage ? 1 : 0)} className="px-4 py-3">
                             <div className="flex items-center justify-between gap-3">
                               <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
                                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-blue-600 shrink-0">
@@ -2626,6 +3062,20 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                             : 'hover:bg-slate-50/80'
                         }`}
                       >
+                        {/* Checkbox Pilih Gift */}
+                        {canManage && (
+                          <td className="py-2.5 px-2 text-center w-9">
+                            <input
+                              type="checkbox"
+                              disabled={isCancelled}
+                              checked={selectedGiftOrderIds.includes(order.id)}
+                              onChange={() => toggleSelectGiftOrder(order.id)}
+                              className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-30"
+                              aria-label={`Pilih pesanan ${order.order_number} untuk Gift`}
+                            />
+                          </td>
+                        )}
+
                         {/* No */}
                         <td className={`py-2.5 px-2 text-center text-xs font-bold whitespace-nowrap w-10 ${
                           isCancelled
@@ -2818,6 +3268,30 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                               </div>
                             </>
                           )}
+
+                          {/* Status Gift / Indikator Layak Gift (>= Rp 145.000) */}
+                          {order.gift_enabled ? (
+                            <div className="mt-1.5 pt-1.5 border-t border-dashed border-emerald-200 flex flex-col gap-0.5">
+                              <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3 shrink-0">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H5.25a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V21m-8.625-9.75h18c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125h-18c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
+                                </svg>
+                                GIFT: {order.gift_variant || order.gift_name || 'VIRGO'}
+                              </span>
+                              <span
+                                className={`font-mono text-[10px] truncate select-all ${order.gift_sku ? 'text-emerald-800 font-semibold' : 'text-amber-700'}`}
+                                title={order.gift_sku || 'Belum diisi SKU Gift via Import Gift'}
+                              >
+                                {order.gift_sku ? order.gift_sku : 'SKU gift belum diisi'}
+                              </span>
+                            </div>
+                          ) : !isCancelled && Number(order.est_net_income ?? 0) >= 145000 ? (
+                            <div className="mt-1">
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+                                Layak Gift (≥ 145rb)
+                              </span>
+                            </div>
+                          ) : null}
                         </td>
 
                         {/* SKU Pengganti */}
@@ -4026,6 +4500,321 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                 </div>
               </div>
             )}
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Portal Tooltip: Rincian Perhitungan Est. Bersih */}
+      {/* Modal 4: Atur Gift Massal */}
+      {isGiftBulkModalOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-[#0B132B] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Tandai Dapat Gift ({selectedGiftOrderIds.length} Pesanan)</h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">Tidak mengurangi Master Stok gudang manapun</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsGiftBulkModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Nama Barang Gift (Default: VIRGO)
+                </label>
+                <input
+                  type="text"
+                  value={giftBulkName}
+                  onChange={(e) => setGiftBulkName(e.target.value)}
+                  placeholder="Contoh: VIRGO (atau nama gift lain)"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+                <p className="text-[11px] text-slate-500 mt-1.5">
+                  Opsional: boleh diganti selain VIRGO jika promo berubah. Detail SKU &amp; ukuran spesifik nanti dilengkapi lewat <strong>Export Gift → Import Gift</strong>.
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsGiftBulkModalOpen(false)}
+                  disabled={isSavingBulkGift}
+                  className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBulkGiftSubmit(true)}
+                  disabled={isSavingBulkGift}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingBulkGift ? 'Menyimpan...' : `Simpan Gift (${selectedGiftOrderIds.length})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Modal 5: Export Gift (Shopee / TikTok) */}
+      {isExportGiftModalOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-[#0B132B] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Export Excel Gift</h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">Format sama persis Pesanan Shopee / TikTok + baris Gift nominal Rp 0</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsExportGiftModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Pilih Channel Marketplace</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExportGiftPlatform('shopee')}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                      exportGiftPlatform === 'shopee'
+                        ? 'bg-[#0B132B] text-white border-[#0B132B]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    Shopee (49 Kolom)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportGiftPlatform('tiktok')}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                      exportGiftPlatform === 'tiktok'
+                        ? 'bg-[#0B132B] text-white border-[#0B132B]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    TikTok (65 Kolom)
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Dari Tanggal</label>
+                  <input
+                    type="date"
+                    value={exportGiftDateFrom}
+                    onChange={(e) => setExportGiftDateFrom(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Sampai Tanggal</label>
+                  <input
+                    type="date"
+                    value={exportGiftDateTo}
+                    onChange={(e) => setExportGiftDateTo(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={exportGiftOnlyGift}
+                  onChange={(e) => setExportGiftOnlyGift(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>Hanya export pesanan yang sudah ditandai Dapat Gift</span>
+              </label>
+
+              {exportGiftError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+                  {exportGiftError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsExportGiftModalOpen(false)}
+                  disabled={isExportingGift}
+                  className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportGift}
+                  disabled={isExportingGift}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isExportingGift ? 'Menyiapkan Excel...' : 'Download Excel Gift'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Modal 6: Import Gift dengan Preview */}
+      {isImportGiftModalOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 bg-[#0B132B] text-white flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-sm font-bold">Import Excel Gift (Dengan Preview)</h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">Upload file Export Gift yang sudah diisi kode barang / SKU &amp; ukuran spesifik oleh admin</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsImportGiftModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {!giftPreviewData ? (
+                <div className="border-2 border-dashed border-slate-300 rounded-2xl p-8 text-center bg-slate-50/60">
+                  <p className="text-xs font-bold text-slate-800 mb-1">
+                    {isParsingGift ? 'Membaca file Excel & mencocokkan ke Pesanan Cut Off...' : 'Pilih File Excel (.xlsx / .xls) Hasil Export Gift'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mb-4">
+                    Sistem otomatis membaca baris Gift (nominal Rp 0) dan mengambil Nomor Referensi SKU / Seller SKU serta Variasi Gift-nya.
+                  </p>
+                  <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls"
+                      onChange={handleGiftFileChange}
+                      disabled={isParsingGift}
+                      className="hidden"
+                    />
+                    {giftImportFile ? giftImportFile.name : 'Pilih File Excel Gift'}
+                  </label>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Baris Gift di Excel</p>
+                      <p className="text-lg font-extrabold text-slate-900 mt-0.5">{giftPreviewData.total_excel}</p>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
+                      <p className="text-[10px] font-bold uppercase text-emerald-700">Cocok di Cut Off</p>
+                      <p className="text-lg font-extrabold text-emerald-800 mt-0.5">{giftPreviewData.total_matched}</p>
+                    </div>
+                    <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">
+                      <p className="text-[10px] font-bold uppercase text-amber-700">Tidak Ditemukan</p>
+                      <p className="text-lg font-extrabold text-amber-800 mt-0.5">{giftPreviewData.total_unmatched}</p>
+                    </div>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-xl overflow-hidden max-h-[320px] overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="sticky top-0 bg-slate-900 text-white font-semibold uppercase tracking-wider text-[10px] z-10">
+                        <tr>
+                          <th className="py-2.5 px-3">No. Pesanan</th>
+                          <th className="py-2.5 px-3">Gift Saat Ini</th>
+                          <th className="py-2.5 px-3">SKU &amp; Varian Gift Baru</th>
+                          <th className="py-2.5 px-3 text-center">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {giftPreviewData.matched.map((item, idx) => (
+                          <tr key={`gm-${idx}`} className="hover:bg-slate-50/80">
+                            <td className="py-2 px-3 font-mono font-bold text-slate-900">
+                              {item.order_number}
+                              <span className="block text-[10px] font-sans font-normal text-slate-500">
+                                {item.channel}{item.buyer_username ? ` · @${item.buyer_username}` : ''}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-slate-600">
+                              {item.current_gift || <span className="text-slate-400">— Belum ada</span>}
+                            </td>
+                            <td className="py-2 px-3">
+                              <p className="font-bold text-emerald-800">{item.new_gift_variant || item.new_gift_name}</p>
+                              <p className="font-mono text-[11px] text-slate-700">{item.new_gift_sku || '—'}</p>
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              {item.is_changed ? (
+                                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  Siap Update
+                                </span>
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600">
+                                  Sudah Sama
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {giftPreviewData.unmatched.map((item, idx) => (
+                          <tr key={`gu-${idx}`} className="bg-amber-50/40">
+                            <td className="py-2 px-3 font-mono font-bold text-slate-800">{item.order_number}</td>
+                            <td className="py-2 px-3 text-slate-400">—</td>
+                            <td className="py-2 px-3">
+                              <p className="font-semibold text-slate-700">{item.gift_variant}</p>
+                              <p className="font-mono text-[11px] text-slate-600">{item.gift_sku || '—'}</p>
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-200">
+                                Tidak di ERP
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGiftPreviewData(null);
+                        setGiftImportFile(null);
+                      }}
+                      disabled={isSubmittingGift}
+                      className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer"
+                    >
+                      Pilih File Lain
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSubmitImportGift}
+                      disabled={isSubmittingGift || giftPreviewData.total_matched === 0}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSubmittingGift
+                        ? 'Menyimpan...'
+                        : `Kirim & Simpan Gift (${giftPreviewData.total_matched} Pesanan)`}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>,
         document.body

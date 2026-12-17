@@ -43,6 +43,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/cut-off-orders/import', [CutOffOrderController::class, 'importBatch'])->name('cut-off-orders.import');
     Route::post('/cut-off-orders/import-jl/preview', [CutOffOrderController::class, 'previewImportJl'])->name('cut-off-orders.import-jl.preview');
     Route::post('/cut-off-orders/import-jl', [CutOffOrderController::class, 'importJl'])->name('cut-off-orders.import-jl');
+    Route::post('/cut-off-orders/gift/bulk', [CutOffOrderController::class, 'bulkSetGift'])->name('cut-off-orders.gift.bulk');
+    Route::get('/cut-off-orders/export-gift', [CutOffOrderController::class, 'exportGiftData'])->name('cut-off-orders.export-gift');
+    Route::post('/cut-off-orders/import-gift/preview', [CutOffOrderController::class, 'previewImportGift'])->name('cut-off-orders.import-gift.preview');
+    Route::post('/cut-off-orders/import-gift', [CutOffOrderController::class, 'importGift'])->name('cut-off-orders.import-gift');
     Route::post('/cut-off-orders/sync-shopee', [CutOffOrderController::class, 'syncShopeeRecent'])->name('cut-off-orders.sync-shopee');
     Route::post('/cut-off-orders/truncate', [CutOffOrderController::class, 'truncate'])->name('cut-off-orders.truncate');
     Route::put('/cut-off-orders/{cutOffOrder}', [CutOffOrderController::class, 'update'])->name('cut-off-orders.update');

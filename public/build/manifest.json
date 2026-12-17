@@ -103,7 +103,7 @@
     "name": "xlsx"
   },
   "resources/css/app.css": {
-    "file": "assets/app-DVye3ENT.css",
+    "file": "assets/app-Dk1R8JQQ.css",
     "name": "app",
     "names": [
       "app.css"
@@ -145,7 +145,7 @@
     ]
   },
   "resources/js/Pages/CutOff/Index.tsx": {
-    "file": "assets/Index-B1vdghps.js",
+    "file": "assets/Index-BIefyLp2.js",
     "name": "Index",
     "src": "resources/js/Pages/CutOff/Index.tsx",
     "isDynamicEntry": true,
@@ -380,7 +380,7 @@
     ]
   },
   "resources/js/app.tsx": {
-    "file": "assets/app-BSzyqqgf.js",
+    "file": "assets/app-DdB_mUqy.js",
     "name": "app",
     "src": "resources/js/app.tsx",
     "isEntry": true,

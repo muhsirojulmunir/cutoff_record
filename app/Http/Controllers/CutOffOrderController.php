@@ -23,6 +23,7 @@ class CutOffOrderController extends Controller
     {
         $this->ensureProcessedAtColumnReady();
         $this->ensureManagementReviewReady();
+        $this->ensureGiftColumnsReady();
 
         $canSeeReview = $this->canViewManagementReview($request->user());
 
@@ -1298,6 +1299,389 @@ XML;
     }
 
     /**
+     * Pastikan kolom gift_enabled, gift_name, gift_sku, gift_variant tersedia di cut_off_orders.
+     */
+    private function ensureGiftColumnsReady(): void
+    {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+
+        if (! Schema::hasTable('cut_off_orders')) {
+            return;
+        }
+
+        if (Schema::hasColumn('cut_off_orders', 'gift_enabled')) {
+            return;
+        }
+
+        try {
+            Schema::table('cut_off_orders', function (\Illuminate\Database\Schema\Blueprint $table) {
+                if (! Schema::hasColumn('cut_off_orders', 'gift_enabled')) {
+                    $table->boolean('gift_enabled')->default(false)->index();
+                }
+                if (! Schema::hasColumn('cut_off_orders', 'gift_name')) {
+                    $table->string('gift_name', 120)->nullable();
+                }
+                if (! Schema::hasColumn('cut_off_orders', 'gift_sku')) {
+                    $table->string('gift_sku', 150)->nullable();
+                }
+                if (! Schema::hasColumn('cut_off_orders', 'gift_variant')) {
+                    $table->string('gift_variant', 200)->nullable();
+                }
+            });
+        } catch (\Throwable) {
+            // Abaikan jika sudah dibuat oleh request paralel
+        }
+    }
+
+    /**
+     * Tandai atau batalkan Gift secara massal pada pesanan yang dipilih admin di Pesanan Cut Off.
+     */
+    public function bulkSetGift(Request $request): RedirectResponse
+    {
+        if ($request->user() && in_array($request->user()->role?->name, ['Management', 'Direktur'])) {
+            abort(403, 'Akses ditolak. Akun Direktur / Management hanya memiliki izin melihat data (read-only).');
+        }
+
+        $this->ensureGiftColumnsReady();
+
+        $validated = $request->validate([
+            'order_ids'   => ['required', 'array', 'min:1'],
+            'order_ids.*' => ['integer'],
+            'enabled'     => ['required', 'boolean'],
+            'gift_name'   => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $enabled = (bool) $validated['enabled'];
+        $giftName = trim((string) ($validated['gift_name'] ?? 'VIRGO'));
+        if ($giftName === '') {
+            $giftName = 'VIRGO';
+        }
+
+        $orders = CutOffOrder::query()->whereIn('id', $validated['order_ids'])->get();
+        if ($orders->isEmpty()) {
+            return back()->with('error', 'Pesanan terpilih tidak ditemukan.');
+        }
+
+        $updated = 0;
+        DB::transaction(function () use ($orders, $enabled, $giftName, &$updated) {
+            foreach ($orders as $order) {
+                if ($enabled) {
+                    if (CutOffOrder::isCancelledStatus($order->order_status ?? null)) {
+                        continue;
+                    }
+                    $order->update([
+                        'gift_enabled' => true,
+                        'gift_name'    => $giftName,
+                    ]);
+                } else {
+                    $order->update([
+                        'gift_enabled' => false,
+                        'gift_name'    => null,
+                        'gift_sku'     => null,
+                        'gift_variant' => null,
+                    ]);
+                }
+                $updated++;
+            }
+        });
+
+        if ($updated > 0) {
+            CutOffOrder::bumpCacheVersion();
+        }
+
+        $msg = $enabled
+            ? "Berhasil menandai {$updated} pesanan mendapat Gift ({$giftName})."
+            : "Berhasil membatalkan Gift pada {$updated} pesanan.";
+
+        return back()->with('success', $msg);
+    }
+
+    /**
+     * Export Excel Gift dengan format kolom identik Pesanan Shopee atau Pesanan TikTok,
+     * menambahkan baris Gift (nominal 0, QTY 1) tepat di bawah pesanan yang gift_enabled = true.
+     */
+    public function exportGiftData(Request $request): JsonResponse
+    {
+        $this->ensureGiftColumnsReady();
+
+        $platform = strtolower(trim((string) $request->query('platform', 'shopee')));
+        if (! in_array($platform, ['shopee', 'tiktok'], true)) {
+            $platform = 'shopee';
+        }
+
+        $dateFrom = $this->normalizeExportDate($request->query('date_from')) ?: now('Asia/Jakarta')->toDateString();
+        $dateTo = $this->normalizeExportDate($request->query('date_to')) ?: $dateFrom;
+        if ($dateFrom > $dateTo) {
+            [$dateFrom, $dateTo] = [$dateTo, $dateFrom];
+        }
+        $onlyGift = filter_var($request->query('only_gift', false), FILTER_VALIDATE_BOOLEAN);
+
+        $cutOffQuery = CutOffOrder::query()
+            ->onlyProcessed()
+            ->whereRaw('DATE(COALESCE(processed_at, order_date)) >= ?', [$dateFrom])
+            ->whereRaw('DATE(COALESCE(processed_at, order_date)) <= ?', [$dateTo])
+            ->where(function ($q) use ($platform) {
+                if ($platform === 'shopee') {
+                    $q->where('channel', 'like', 'SH%')->orWhere('channel', 'Shopee');
+                } else {
+                    $q->where('channel', 'like', 'TT%')->orWhere('channel', 'TikTok');
+                }
+            });
+
+        if ($onlyGift) {
+            $cutOffQuery->where('gift_enabled', true);
+        }
+
+        $cutOffOrders = $cutOffQuery->get();
+        if ($cutOffOrders->isEmpty()) {
+            return response()->json([
+                'error' => 'Tidak ada pesanan ' . strtoupper($platform) . " pada rentang {$dateFrom} s/d {$dateTo}.",
+            ], 404);
+        }
+
+        $cutOffByOrderNo = $cutOffOrders->keyBy(fn (CutOffOrder $o) => strtoupper(trim((string) $o->order_number)));
+
+        // Panggil exportData bawaan Shopee / TikTok agar 100% identik kolom & alamatnya
+        $wideFrom = \Carbon\Carbon::parse($dateFrom, 'Asia/Jakarta')->subDays(7)->toDateString();
+        $subRequest = Request::create('/export-gift-internal', 'GET', [
+            'tab'       => 'all',
+            'date_type' => 'created',
+            'date_from' => $wideFrom,
+            'date_to'   => $dateTo,
+        ]);
+        $subRequest->setUserResolver($request->getUserResolver());
+
+        $baseResponse = $platform === 'shopee'
+            ? app(ShopeeOrderController::class)->exportData($subRequest)
+            : app(TiktokOrderController::class)->exportData($subRequest);
+
+        $basePayload = $baseResponse->getData(true);
+        if (! is_array($basePayload) || empty($basePayload['headers']) || ! is_array($basePayload['rows'] ?? null)) {
+            return response()->json([
+                'error' => $basePayload['error'] ?? 'Gagal mengambil format export ' . strtoupper($platform) . '.',
+            ], 422);
+        }
+
+        $headers = $basePayload['headers'];
+        $sourceRows = $basePayload['rows'];
+
+        // Kelompokkan baris sumber per No. Pesanan (hanya yang masuk Cut Off rentang tanggal ini)
+        $groupedRows = [];
+        foreach ($sourceRows as $row) {
+            if (! is_array($row) || empty($row[0])) {
+                continue;
+            }
+            $ordKey = strtoupper(trim((string) $row[0]));
+            if (! $cutOffByOrderNo->has($ordKey)) {
+                continue;
+            }
+            $groupedRows[$ordKey][] = $row;
+        }
+
+        $finalRows = [];
+        $giftRowCount = 0;
+
+        foreach ($groupedRows as $ordKey => $orderRows) {
+            foreach ($orderRows as $r) {
+                $finalRows[] = $r;
+            }
+
+            /** @var CutOffOrder|null $co */
+            $co = $cutOffByOrderNo->get($ordKey);
+            if ($co && $co->gift_enabled && ! CutOffOrder::isCancelledStatus($co->order_status ?? null)) {
+                $templateRow = $orderRows[count($orderRows) - 1];
+                $giftName = trim((string) ($co->gift_name ?: 'VIRGO'));
+                $giftSku = trim((string) ($co->gift_sku ?: $giftName));
+                $giftVariant = trim((string) ($co->gift_variant ?: $giftName));
+
+                $giftRow = $templateRow;
+                if ($platform === 'shopee') {
+                    // Kolom Shopee (49 kolom): ubah produk/SKU/variasi/qty & nolkan semua kolom nominal
+                    $giftRow[12] = '';           // SKU Induk
+                    $giftRow[13] = $giftName;    // Nama Produk
+                    $giftRow[14] = $giftSku;     // Nomor Referensi SKU
+                    $giftRow[15] = $giftVariant; // Nama Variasi
+                    $giftRow[18] = 1;            // Jumlah
+                    $giftRow[19] = 0;            // Returned quantity
+                    foreach ([16, 17, 20, 21, 22, 23, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39] as $moneyCol) {
+                        if (array_key_exists($moneyCol, $giftRow)) {
+                            $giftRow[$moneyCol] = 0;
+                        }
+                    }
+                } else {
+                    // Kolom TikTok (65 kolom): ubah produk/SKU/variasi/qty & nolkan semua kolom nominal
+                    $giftRow[5] = '';            // SKU ID
+                    $giftRow[6] = $giftSku;      // Seller SKU
+                    $giftRow[7] = $giftName;     // Product Name
+                    $giftRow[8] = $giftVariant;  // Variation
+                    $giftRow[9] = 1;             // Quantity
+                    $giftRow[10] = 0;            // Sku Quantity of return
+                    for ($moneyCol = 11; $moneyCol <= 28; $moneyCol++) {
+                        if (array_key_exists($moneyCol, $giftRow)) {
+                            $giftRow[$moneyCol] = 0;
+                        }
+                    }
+                }
+
+                $finalRows[] = $giftRow;
+                $giftRowCount++;
+            }
+        }
+
+        $dateTag = $dateFrom === $dateTo ? $dateFrom : "{$dateFrom}_sd_{$dateTo}";
+        $fileName = 'Export_Gift_' . strtoupper($platform) . "_{$dateTag}.xlsx";
+
+        return response()->json([
+            'headers'       => $headers,
+            'rows'          => $finalRows,
+            'file_name'     => $fileName,
+            'total_orders'  => count($groupedRows),
+            'gift_count'    => $giftRowCount,
+        ]);
+    }
+
+    /**
+     * Preview Import Gift dari Excel yang sudah dilengkapi kode barang/SKU & variasi oleh admin.
+     */
+    public function previewImportGift(Request $request): JsonResponse
+    {
+        $this->ensureGiftColumnsReady();
+
+        $validated = $request->validate([
+            'items'                => ['required', 'array', 'min:1'],
+            'items.*.order_number' => ['required', 'string'],
+            'items.*.gift_name'    => ['nullable', 'string', 'max:120'],
+            'items.*.gift_sku'     => ['nullable', 'string', 'max:150'],
+            'items.*.gift_variant' => ['nullable', 'string', 'max:200'],
+        ]);
+
+        $items = $validated['items'];
+        $orderNumbersUpper = array_values(array_unique(array_filter(array_map(
+            fn ($i) => strtoupper(trim((string) $i['order_number'])),
+            $items
+        ))));
+
+        $dbOrders = ! empty($orderNumbersUpper)
+            ? CutOffOrder::query()
+                ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $orderNumbersUpper)
+                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'gift_enabled', 'gift_name', 'gift_sku', 'gift_variant'])
+                ->keyBy(fn ($o) => strtoupper(trim((string) $o->order_number)))
+            : collect();
+
+        $matched = [];
+        $unmatched = [];
+        $totalChanged = 0;
+
+        foreach ($items as $item) {
+            $orderNo = trim((string) $item['order_number']);
+            $orderKey = strtoupper($orderNo);
+            $newName = trim((string) ($item['gift_name'] ?? ''));
+            $newSku = trim((string) ($item['gift_sku'] ?? ''));
+            $newVariant = trim((string) ($item['gift_variant'] ?? ''));
+
+            if ($newName === '' && $newVariant === '' && $newSku === '') {
+                continue;
+            }
+            if ($newName === '') {
+                $newName = $newVariant !== '' ? $newVariant : 'VIRGO';
+            }
+
+            if (isset($dbOrders[$orderKey])) {
+                $db = $dbOrders[$orderKey];
+                $isChanged = ! $db->gift_enabled
+                    || trim((string) ($db->gift_name ?? '')) !== $newName
+                    || trim((string) ($db->gift_sku ?? '')) !== $newSku
+                    || trim((string) ($db->gift_variant ?? '')) !== $newVariant;
+                if ($isChanged) {
+                    $totalChanged++;
+                }
+
+                $matched[] = [
+                    'id'              => $db->id,
+                    'order_number'    => $db->order_number,
+                    'channel'         => $db->channel,
+                    'buyer_username'  => $db->buyer_username,
+                    'sku_utama'       => $db->sku_utama,
+                    'current_gift'    => $db->gift_enabled ? trim(($db->gift_name ?: 'VIRGO') . ($db->gift_sku ? ' • ' . $db->gift_sku : '')) : null,
+                    'new_gift_name'   => $newName,
+                    'new_gift_sku'    => $newSku,
+                    'new_gift_variant'=> $newVariant !== '' ? $newVariant : $newName,
+                    'is_changed'      => $isChanged,
+                ];
+            } else {
+                $unmatched[] = [
+                    'order_number' => $orderNo,
+                    'gift_sku'     => $newSku,
+                    'gift_variant' => $newVariant ?: $newName,
+                    'reason'       => 'Nomor pesanan belum ada di Pesanan Cut Off',
+                ];
+            }
+        }
+
+        return response()->json([
+            'success'         => true,
+            'total_excel'     => count($matched) + count($unmatched),
+            'total_matched'   => count($matched),
+            'total_unmatched' => count($unmatched),
+            'total_changed'   => $totalChanged,
+            'matched'         => $matched,
+            'unmatched'       => $unmatched,
+        ]);
+    }
+
+    /**
+     * Terapkan hasil Import Gift dari Excel ke database Pesanan Cut Off.
+     */
+    public function importGift(Request $request): RedirectResponse
+    {
+        if ($request->user() && in_array($request->user()->role?->name, ['Management', 'Direktur'])) {
+            abort(403, 'Akses ditolak. Akun Direktur / Management hanya memiliki izin melihat data (read-only).');
+        }
+
+        $this->ensureGiftColumnsReady();
+
+        $validated = $request->validate([
+            'items'                => ['required', 'array', 'min:1'],
+            'items.*.order_number' => ['required', 'string'],
+            'items.*.gift_name'    => ['nullable', 'string', 'max:120'],
+            'items.*.gift_sku'     => ['nullable', 'string', 'max:150'],
+            'items.*.gift_variant' => ['nullable', 'string', 'max:200'],
+        ]);
+
+        $updatedCount = 0;
+        DB::transaction(function () use ($validated, &$updatedCount) {
+            foreach ($validated['items'] as $item) {
+                $orderNumber = strtoupper(trim((string) $item['order_number']));
+                $giftName = trim((string) ($item['gift_name'] ?? 'VIRGO')) ?: 'VIRGO';
+                $giftSku = trim((string) ($item['gift_sku'] ?? ''));
+                $giftVariant = trim((string) ($item['gift_variant'] ?? ''));
+
+                $affected = CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                    ->update([
+                        'gift_enabled' => true,
+                        'gift_name'    => $giftName,
+                        'gift_sku'     => $giftSku !== '' ? $giftSku : null,
+                        'gift_variant' => $giftVariant !== '' ? $giftVariant : $giftName,
+                    ]);
+
+                $updatedCount += $affected;
+            }
+        });
+
+        if ($updatedCount > 0) {
+            CutOffOrder::bumpCacheVersion();
+
+            return back()->with('success', "Berhasil memperbarui detail Gift untuk {$updatedCount} pesanan.");
+        }
+
+        return back()->with('error', 'Tidak ada pesanan yang diperbarui.');
+    }
+
+    /**
      * Update data pesanan (solusi gudang, SKU pengganti, status, DPP).
      */
     public function update(Request $request, CutOffOrder $cutOffOrder): RedirectResponse
@@ -2058,9 +2442,11 @@ XML;
                 ? ($order->financial_breakdown['items'] ?? null)
                 : null;
 
+            $hasGift = ! $isCancelled && (bool) ($order->gift_enabled ?? false);
+            $resultRows = [];
+
             if (is_array($breakdownItems) && count($breakdownItems) > 1) {
-                $expanded = [];
-                $itemTotal = count($breakdownItems);
+                $itemTotal = count($breakdownItems) + ($hasGift ? 1 : 0);
                 foreach (array_values($breakdownItems) as $idx => $item) {
                     $itemArr = is_array($item) ? $item : [];
                     $itemSku = trim((string) ($itemArr['sku'] ?? ''));
@@ -2072,63 +2458,96 @@ XML;
                         $itemProductName = (string) ($order->product_name ?? '');
                     }
 
-                    $expanded[] = [
-                        'tgl'              => $formattedDate,
-                        'no'               => $no++,
-                        'toko'             => $tokoLabel,
-                        'no_pesanan'       => (string) $order->order_number,
-                        'jl_number'        => (string) ($order->jl_number ?? ''),
-                        'nama_barang'      => $this->resolveExportVarian($order, $itemArr, true),
-                        'raw_product_name' => $itemProductName,
+                    $resultRows[] = [
+                        'tgl'                => $formattedDate,
+                        'no'                 => $no++,
+                        'toko'               => $tokoLabel,
+                        'no_pesanan'         => (string) $order->order_number,
+                        'jl_number'          => (string) ($order->jl_number ?? ''),
+                        'nama_barang'        => $this->resolveExportVarian($order, $itemArr, true),
+                        'raw_product_name'   => $itemProductName,
                         'sku_utama'          => $itemSku,
                         'sku_pengganti'      => trim((string) ($order->sku_pengganti ?? '')),
                         'info_gudang'        => trim((string) ($order->info_gudang ?? '')),
                         'keterangan_solutif' => trim((string) ($order->keterangan_solutif ?? '')),
                         'qty'                => max(1, (int) ($itemArr['qty'] ?? 1)),
-                        'paket_resi'       => $idx === 0 ? '1' : '0',
-                        'userpembeli'      => (string) ($order->buyer_username ?? ''),
-                        'est_bersih'       => (float) ($itemArr['est_net_income'] ?? 0),
-                        'pengiriman'       => (string) ($order->shipping_courier ?? ''),
-                        'order_status'     => $statusText,
-                        'is_cancelled'     => $isCancelled,
-                        'is_multi_item'    => true,
-                        'item_index'       => $idx + 1,
-                        'item_total'       => $itemTotal,
-                        'is_separator'     => false,
+                        'paket_resi'         => $idx === 0 ? '1' : '0',
+                        'userpembeli'        => (string) ($order->buyer_username ?? ''),
+                        'est_bersih'         => (float) ($itemArr['est_net_income'] ?? 0),
+                        'pengiriman'         => (string) ($order->shipping_courier ?? ''),
+                        'order_status'       => $statusText,
+                        'is_cancelled'       => $isCancelled,
+                        'is_gift'            => false,
+                        'is_multi_item'      => true,
+                        'item_index'         => $idx + 1,
+                        'item_total'         => $itemTotal,
+                        'is_separator'       => false,
                     ];
                 }
+            } else {
+                $singleItem = (is_array($breakdownItems) && count($breakdownItems) === 1)
+                    ? reset($breakdownItems)
+                    : null;
 
-                return $expanded;
+                $resultRows[] = [
+                    'tgl'                => $formattedDate,
+                    'no'                 => $no++,
+                    'toko'               => $tokoLabel,
+                    'no_pesanan'         => (string) $order->order_number,
+                    'jl_number'          => (string) ($order->jl_number ?? ''),
+                    'nama_barang'        => $this->resolveExportVarian($order, is_array($singleItem) ? $singleItem : null),
+                    'raw_product_name'   => (string) ($order->product_name ?? ''),
+                    'sku_utama'          => $this->resolveExportSku($order),
+                    'sku_pengganti'      => trim((string) ($order->sku_pengganti ?? '')),
+                    'info_gudang'        => trim((string) ($order->info_gudang ?? '')),
+                    'keterangan_solutif' => trim((string) ($order->keterangan_solutif ?? '')),
+                    'qty'                => (int) ($order->qty ?? 1),
+                    'paket_resi'         => $resolveSheetPackageCount($order),
+                    'userpembeli'        => (string) ($order->buyer_username ?? ''),
+                    'est_bersih'         => (float) ($order->est_net_income ?? 0),
+                    'pengiriman'         => (string) ($order->shipping_courier ?? ''),
+                    'order_status'       => $statusText,
+                    'is_cancelled'       => $isCancelled,
+                    'is_gift'            => false,
+                    'is_multi_item'      => $hasGift,
+                    'item_index'         => 1,
+                    'item_total'         => $hasGift ? 2 : 1,
+                    'is_separator'       => false,
+                ];
             }
 
-            $singleItem = (is_array($breakdownItems) && count($breakdownItems) === 1)
-                ? reset($breakdownItems)
-                : null;
+            if ($hasGift) {
+                $giftName = trim((string) ($order->gift_name ?: 'VIRGO'));
+                $giftVariant = trim((string) ($order->gift_variant ?: $giftName));
+                $giftSku = trim((string) ($order->gift_sku ?: $giftName));
+                $resultRows[] = [
+                    'tgl'                => $formattedDate,
+                    'no'                 => $no++,
+                    'toko'               => $tokoLabel,
+                    'no_pesanan'         => (string) $order->order_number,
+                    'jl_number'          => (string) ($order->jl_number ?? ''),
+                    'nama_barang'        => $giftVariant,
+                    'raw_product_name'   => $giftName,
+                    'sku_utama'          => $giftSku,
+                    'sku_pengganti'      => '',
+                    'info_gudang'        => '',
+                    'keterangan_solutif' => '',
+                    'qty'                => 1,
+                    'paket_resi'         => '0',
+                    'userpembeli'        => (string) ($order->buyer_username ?? ''),
+                    'est_bersih'         => 0.0,
+                    'pengiriman'         => (string) ($order->shipping_courier ?? ''),
+                    'order_status'       => $statusText,
+                    'is_cancelled'       => false,
+                    'is_gift'            => true,
+                    'is_multi_item'      => true,
+                    'item_index'         => count($resultRows) + 1,
+                    'item_total'         => count($resultRows) + 1,
+                    'is_separator'       => false,
+                ];
+            }
 
-            return [[
-                'tgl'              => $formattedDate,
-                'no'               => $no++,
-                'toko'             => $tokoLabel,
-                'no_pesanan'       => (string) $order->order_number,
-                'jl_number'        => (string) ($order->jl_number ?? ''),
-                'nama_barang'      => $this->resolveExportVarian($order, is_array($singleItem) ? $singleItem : null),
-                'raw_product_name' => (string) ($order->product_name ?? ''),
-                'sku_utama'          => $this->resolveExportSku($order),
-                'sku_pengganti'      => trim((string) ($order->sku_pengganti ?? '')),
-                'info_gudang'        => trim((string) ($order->info_gudang ?? '')),
-                'keterangan_solutif' => trim((string) ($order->keterangan_solutif ?? '')),
-                'qty'                => (int) ($order->qty ?? 1),
-                'paket_resi'       => $resolveSheetPackageCount($order),
-                'userpembeli'      => (string) ($order->buyer_username ?? ''),
-                'est_bersih'       => (float) ($order->est_net_income ?? 0),
-                'pengiriman'       => (string) ($order->shipping_courier ?? ''),
-                'order_status'     => $statusText,
-                'is_cancelled'     => $isCancelled,
-                'is_multi_item'    => false,
-                'item_index'       => 1,
-                'item_total'       => 1,
-                'is_separator'     => false,
-            ]];
+            return $resultRows;
         };
 
         // 1. Blok Atas: SH lalu SH_KOL tepat di bawahnya
