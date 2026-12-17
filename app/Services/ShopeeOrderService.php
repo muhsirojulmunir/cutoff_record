@@ -388,14 +388,17 @@ class ShopeeOrderService
             ->first(['id', 'order_sn', 'record_type', 'booking_sn', 'package_number', 'package_list_json']);
 
         $isBooking = $localOrder !== null && $localOrder->isBooking();
-        $resolvedPackageNumber = $this->resolvePackageNumber($account, $orderSn, $packageNumber);
         $endpoint = $isBooking
             ? '/api/v2/logistics/get_booking_tracking_number'
             : '/api/v2/logistics/get_tracking_number';
-        $query = $this->filterNonEmpty([
-            ($isBooking ? 'booking_sn' : 'order_sn') => $orderSn,
-            'package_number'                         => $resolvedPackageNumber,
-        ]);
+        $query = $isBooking
+            ? $this->filterNonEmpty([
+                'booking_sn' => trim((string) ($localOrder?->booking_sn ?: $orderSn)),
+            ])
+            : $this->filterNonEmpty([
+                'order_sn'       => $orderSn,
+                'package_number' => $this->resolvePackageNumber($account, $orderSn, $packageNumber),
+            ]);
 
         try {
             $data = $this->getApi($account, $endpoint, $query);
@@ -1510,9 +1513,10 @@ class ShopeeOrderService
             }
 
             $candidates[$sn] = [
-                'status'         => $status,
-                'package_number' => $packageNumber,
-                'is_booking'     => ! empty($order['_is_booking']) || ($order['record_type'] ?? '') === 'booking',
+                'status'           => $status,
+                'package_number'   => $packageNumber,
+                'is_booking'       => ! empty($order['_is_booking']) || ($order['record_type'] ?? '') === 'booking',
+                'matched_order_sn' => trim((string) ($order['matched_order_sn'] ?? '')),
             ];
         }
 
@@ -1725,6 +1729,9 @@ class ShopeeOrderService
             if (Schema::hasColumn('shopee_orders', 'booking_sn')) {
                 $cols[] = 'booking_sn';
             }
+            if (Schema::hasColumn('shopee_orders', 'matched_order_sn')) {
+                $cols[] = 'matched_order_sn';
+            }
             $existingBySn = ShopeeOrder::where('shopee_account_id', $account->id)
                 ->whereIn('order_sn', array_keys($candidates))
                 ->get($cols)
@@ -1741,11 +1748,21 @@ class ShopeeOrderService
 
             $packageNumber = $meta['package_number'];
             $isBooking = ! empty($meta['is_booking']) || ($existing !== null && $existing->isBooking());
+            if ($isBooking) {
+                $matchedOrderSn = trim((string) ($meta['matched_order_sn'] ?? ($existing?->matched_order_sn ?? '')));
+                if ($matchedOrderSn !== '') {
+                    continue;
+                }
+                if (Cache::has("shopee:booking_tn_cooldown:{$account->id}:{$sn}")) {
+                    continue;
+                }
+            }
             $targets[$sn] = [
                 'package_number' => $packageNumber !== ''
                     ? $packageNumber
                     : trim((string) ($existing?->package_number ?? '')),
                 'is_booking'     => $isBooking,
+                'booking_sn'     => $isBooking ? trim((string) ($existing?->booking_sn ?: $sn)) : '',
             ];
 
             if (count($targets) >= $limit) {
@@ -1767,10 +1784,14 @@ class ShopeeOrderService
                         $endpoint = $isBooking
                             ? '/api/v2/logistics/get_booking_tracking_number'
                             : '/api/v2/logistics/get_tracking_number';
-                        $query = $this->filterNonEmpty([
-                            ($isBooking ? 'booking_sn' : 'order_sn') => $sn,
-                            'package_number'                         => $targetMeta['package_number'] ?? '',
-                        ]);
+                        $query = $isBooking
+                            ? $this->filterNonEmpty([
+                                'booking_sn' => $targetMeta['booking_sn'] ?: $sn,
+                            ])
+                            : $this->filterNonEmpty([
+                                'order_sn'       => $sn,
+                                'package_number' => $targetMeta['package_number'] ?? '',
+                            ]);
                         $url = $this->buildSignedUrl($account, $endpoint, $query);
                         $reqs[$sn] = $pool->as((string) $sn)->timeout(15)->get($url);
                     }
@@ -1783,11 +1804,20 @@ class ShopeeOrderService
             }
 
             foreach ($responses as $sn => $response) {
+                $isBookingTarget = ! empty($targetBatch[$sn]['is_booking']);
+                $cooldownKey = "shopee:booking_tn_cooldown:{$account->id}:{$sn}";
+
                 if (! ($response instanceof Response) || ! $response->successful()) {
+                    if ($isBookingTarget) {
+                        Cache::put($cooldownKey, true, now()->addMinutes(30));
+                    }
                     continue;
                 }
                 $data = $response->json();
                 if (! is_array($data) || ! empty($data['error'])) {
+                    if ($isBookingTarget) {
+                        Cache::put($cooldownKey, true, now()->addMinutes(30));
+                    }
                     continue;
                 }
                 $resp = is_array($data['response'] ?? null) ? $data['response'] : [];
@@ -1798,6 +1828,11 @@ class ShopeeOrderService
                 ));
                 if ($trackingNumber !== '') {
                     $trackingMap[(string) $sn] = $trackingNumber;
+                    if ($isBookingTarget) {
+                        Cache::forget($cooldownKey);
+                    }
+                } elseif ($isBookingTarget) {
+                    Cache::put($cooldownKey, true, now()->addMinutes(30));
                 }
             }
         }
@@ -2311,14 +2346,17 @@ class ShopeeOrderService
                         $reqs = [];
                         foreach ($missing as $order) {
                             $isBooking = $order->isBooking();
-                            $resolvedPkg = $this->resolvePackageNumber($account, $order->order_sn, $order->package_number ?: null);
                             $endpoint = $isBooking
                                 ? '/api/v2/logistics/get_booking_tracking_number'
                                 : '/api/v2/logistics/get_tracking_number';
-                            $query = $this->filterNonEmpty([
-                                ($isBooking ? 'booking_sn' : 'order_sn') => $order->order_sn,
-                                'package_number'                         => $resolvedPkg,
-                            ]);
+                            $query = $isBooking
+                                ? $this->filterNonEmpty([
+                                    'booking_sn' => trim((string) ($order->booking_sn ?: $order->order_sn)),
+                                ])
+                                : $this->filterNonEmpty([
+                                    'order_sn'       => $order->order_sn,
+                                    'package_number' => $this->resolvePackageNumber($account, $order->order_sn, $order->package_number ?: null),
+                                ]);
                             $url = $this->buildSignedUrl($account, $endpoint, $query);
                             $reqs[$order->order_sn] = $pool->as($order->order_sn)->timeout(15)->get($url);
                         }
