@@ -2520,6 +2520,14 @@ XML;
                 $giftName = trim((string) ($order->gift_name ?: 'VIRGO'));
                 $giftVariant = trim((string) ($order->gift_variant ?: $giftName));
                 $giftSku = trim((string) ($order->gift_sku ?: $giftName));
+                if (
+                    strcasecmp($giftVariant, $giftName) !== 0
+                    && (preg_match('/_\d{5,}/', $giftVariant) || strcasecmp($giftSku, $giftName) === 0)
+                    && ! preg_match('/_\d{5,}/', $giftSku)
+                ) {
+                    $giftSku = $giftVariant;
+                    $giftVariant = $giftName;
+                }
                 $resultRows[] = [
                     'tgl'                => $formattedDate,
                     'no'                 => $no++,

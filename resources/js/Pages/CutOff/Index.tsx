@@ -1942,11 +1942,30 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           if (!isZeroPriceRow) continue;
           if (!skuVal && !prodVal && !varVal) continue;
 
+          // Pastikan Nama Gift (misal VIRGO) masuk ke Kolom L (gift_variant) dan Kode Barang/SKU (misal R.VIRGO ..._01018835) masuk ke Kolom M (gift_sku),
+          // baik admin mengisinya di kolom "Nomor Referensi SKU" maupun di kolom "Nama Variasi".
+          const baseGiftName = prodVal || 'VIRGO';
+          const isSpecificCode = (v: string) =>
+            v !== '' && (/_\d{5,}/.test(v) || v.toUpperCase() !== baseGiftName.toUpperCase());
+
+          let resolvedSku = skuVal;
+          let resolvedVariant = baseGiftName;
+          if (isSpecificCode(skuVal)) {
+            resolvedSku = skuVal;
+            resolvedVariant = varVal && !isSpecificCode(varVal) ? varVal : baseGiftName;
+          } else if (isSpecificCode(varVal)) {
+            resolvedSku = varVal;
+            resolvedVariant = baseGiftName;
+          } else {
+            resolvedSku = skuVal || varVal || baseGiftName;
+            resolvedVariant = baseGiftName;
+          }
+
           extractedMap.set(orderNo.toUpperCase(), {
             order_number: orderNo,
-            gift_name: prodVal || 'VIRGO',
-            gift_sku: skuVal,
-            gift_variant: varVal || prodVal || 'VIRGO',
+            gift_name: baseGiftName,
+            gift_sku: resolvedSku,
+            gift_variant: resolvedVariant,
           });
         }
 
