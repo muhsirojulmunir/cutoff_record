@@ -1829,7 +1829,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
       const aoa = [data.headers, ...data.rows];
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, exportGiftPlatform === 'shopee' ? 'Shopee Gift' : 'TikTok Gift');
+      XLSX.utils.book_append_sheet(wb, ws, exportGiftPlatform === 'shopee' ? 'orders -' : 'OrderSKUList -');
       XLSX.writeFile(wb, data.file_name || `Export_Gift_${exportGiftPlatform.toUpperCase()}.xlsx`);
       setIsExportGiftModalOpen(false);
     } catch (err: any) {
