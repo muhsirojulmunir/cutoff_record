@@ -311,11 +311,18 @@ function formatDate(dateStr: string | null | undefined): string {
   return `${d.getDate()} ${months[d.getMonth()] || ''} ${d.getFullYear()}`;
 }
 
+const GIFT_ELIGIBLE_MIN_DATE = '2026-12-16';
+
 function getDateKey(dateStr: string | null | undefined): string | null {
   const ms = parseDateToMs(dateStr);
   if (!ms) return null;
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function isEligibleGiftDate(dateStr: string | null | undefined): boolean {
+  const key = getDateKey(dateStr);
+  return key !== null && key >= GIFT_ELIGIBLE_MIN_DATE;
 }
 
 function getDailyDividerLabel(
@@ -2795,7 +2802,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                             {order.gift_sku ? order.gift_sku : 'SKU belum diisi'}
                           </span>
                         </div>
-                      ) : !isCancelled && Number(order.est_net_income ?? 0) >= 145000 ? (
+                      ) : !isCancelled && isEligibleGiftDate(displayDate) && Number(order.est_net_income ?? 0) >= 145000 ? (
                         <div className="pt-1">
                           <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
                             Layak Gift (≥ Rp 145rb)
@@ -3285,7 +3292,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                                 {order.gift_sku ? order.gift_sku : 'SKU gift belum diisi'}
                               </span>
                             </div>
-                          ) : !isCancelled && Number(order.est_net_income ?? 0) >= 145000 ? (
+                          ) : !isCancelled && isEligibleGiftDate(displayDate) && Number(order.est_net_income ?? 0) >= 145000 ? (
                             <div className="mt-1">
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
                                 Layak Gift (≥ 145rb)
