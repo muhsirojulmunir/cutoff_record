@@ -1540,6 +1540,10 @@ XML;
                             $giftRow[$moneyCol] = 0;
                         }
                     }
+                    // Total Harga Produk diisi 50.000 agar import SO/DO di sistem internal tidak error nominal 0
+                    if (array_key_exists(20, $giftRow)) {
+                        $giftRow[20] = 50000;
+                    }
                 } else {
                     // Kolom TikTok (65 kolom): ubah produk/SKU/variasi/qty & nolkan semua kolom nominal
                     $giftRow[5] = '';            // SKU ID
@@ -1552,6 +1556,10 @@ XML;
                         if (array_key_exists($moneyCol, $giftRow)) {
                             $giftRow[$moneyCol] = 0;
                         }
+                    }
+                    // SKU Subtotal After Discount (setara Total Harga Produk) diisi 50.000 untuk SO/DO internal
+                    if (array_key_exists(15, $giftRow)) {
+                        $giftRow[15] = 50000;
                     }
                 }
 

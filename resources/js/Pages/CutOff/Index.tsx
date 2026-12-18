@@ -1937,8 +1937,8 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                 [
                   'harga awal',
                   'harga setelah diskon',
-                  'total harga produk',
-                  'sku subtotal after discount',
+                  'sku unit original price',
+                  'sku subtotal before discount',
                   'order amount',
                   'total pembayaran',
                   'est bersih',
