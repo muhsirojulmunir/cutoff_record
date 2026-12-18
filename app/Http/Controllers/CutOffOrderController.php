@@ -1528,21 +1528,34 @@ XML;
 
                 $giftRow = $templateRow;
                 if ($platform === 'shopee') {
-                    // Kolom Shopee (49 kolom): ubah produk/SKU/variasi/qty & nolkan semua kolom nominal
+                    // Kolom Shopee (49 kolom): samakan persis tipe string & format ribuan seperti ShopeeOrderController::exportData
+                    // agar sistem SO/DO internal (Delphi) tidak error "'' is not a valid floating point value"
                     $giftRow[12] = '';           // SKU Induk
                     $giftRow[13] = $giftName;    // Nama Produk
                     $giftRow[14] = $giftSku;     // Nomor Referensi SKU
                     $giftRow[15] = $giftVariant; // Nama Variasi
-                    $giftRow[18] = 1;            // Jumlah
-                    $giftRow[19] = 0;            // Returned quantity
+                    $giftRow[18] = '1';          // Jumlah
+                    $giftRow[19] = '0';          // Returned quantity
                     foreach ([16, 17, 20, 21, 22, 23, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39] as $moneyCol) {
                         if (array_key_exists($moneyCol, $giftRow)) {
-                            $giftRow[$moneyCol] = 0;
+                            $giftRow[$moneyCol] = '0';
                         }
                     }
-                    // Total Harga Produk diisi 50.000 agar import SO/DO di sistem internal tidak error nominal 0
+                    // Total Harga Produk diisi '50.000' (format ribuan persis export Shopee reguler)
                     if (array_key_exists(20, $giftRow)) {
-                        $giftRow[20] = 50000;
+                        $giftRow[20] = '50.000';
+                    }
+                    if (array_key_exists(24, $giftRow) && trim((string) $giftRow[24]) === '') {
+                        $giftRow[24] = '0 gr';
+                    }
+                    if (array_key_exists(25, $giftRow) && trim((string) $giftRow[25]) === '') {
+                        $giftRow[25] = '1';
+                    }
+                    if (array_key_exists(26, $giftRow) && trim((string) $giftRow[26]) === '') {
+                        $giftRow[26] = '0 gr';
+                    }
+                    if (array_key_exists(30, $giftRow) && trim((string) $giftRow[30]) === '') {
+                        $giftRow[30] = 'N';
                     }
                 } else {
                     // Kolom TikTok (65 kolom): ubah produk/SKU/variasi/qty & nolkan semua kolom nominal
@@ -1568,15 +1581,29 @@ XML;
             }
         }
 
+        // Pengaman tambahan: pastikan tidak ada sel angka kosong ('') pada baris Shopee agar parser float tidak error
+        if ($platform === 'shopee') {
+            $shopeeNumericCols = [16, 17, 18, 19, 20, 21, 22, 23, 25, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39];
+            foreach ($finalRows as &$r) {
+                foreach ($shopeeNumericCols as $colIdx) {
+                    if (array_key_exists($colIdx, $r) && ($r[$colIdx] === null || trim((string) $r[$colIdx]) === '')) {
+                        $r[$colIdx] = '0';
+                    }
+                }
+            }
+            unset($r);
+        }
+
         $dateTag = $dateFrom === $dateTo ? $dateFrom : "{$dateFrom}_sd_{$dateTo}";
         $fileName = 'Export_Gift_' . strtoupper($platform) . "_{$dateTag}.xlsx";
 
         return response()->json([
-            'headers'       => $headers,
-            'rows'          => $finalRows,
-            'file_name'     => $fileName,
-            'total_orders'  => count($groupedRows),
-            'gift_count'    => $giftRowCount,
+            'headers'                    => $headers,
+            'advance_fulfilment_headers' => $basePayload['advance_fulfilment_headers'] ?? [],
+            'rows'                       => $finalRows,
+            'file_name'                  => $fileName,
+            'total_orders'               => count($groupedRows),
+            'gift_count'                 => $giftRowCount,
         ]);
     }
 

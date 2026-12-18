@@ -1875,6 +1875,10 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'orders -');
+      if (exportGiftPlatform === 'shopee' && Array.isArray(data.advance_fulfilment_headers)) {
+        const wsAdvance = XLSX.utils.aoa_to_sheet([data.advance_fulfilment_headers]);
+        XLSX.utils.book_append_sheet(wb, wsAdvance, 'Advance Fulfilment');
+      }
       XLSX.writeFile(wb, data.file_name || `Export_Gift_${exportGiftPlatform.toUpperCase()}.xlsx`);
       setIsExportGiftModalOpen(false);
     } catch (err: any) {
