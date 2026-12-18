@@ -1978,13 +1978,15 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           const prodVal = prodCol >= 0 ? String(row[prodCol] ?? '').trim() : '';
           const varVal = varCol >= 0 ? String(row[varCol] ?? '').trim() : '';
 
-          // Deteksi baris Gift: seluruh kolom harga/nominal = 0 (ciri khas baris gift hasil Export Gift)
+          // Deteksi baris Gift:
+          // 1) Kolom harga dasar/pembayaran = 0 (ciri khas baris gift hasil Export Gift, meski Total Harga Produk diisi 50.000), ATAU
+          // 2) Nama Produk / SKU / Variasi mengandung kata VIRGO atau GIFT (tetap terdeteksi walau admin ubah kolom harga untuk SO/DO)
           const isZeroPriceRow =
-            priceCols.length > 0
-              ? priceCols.every((cIdx) => Math.abs(parseExcelMoney(row[cIdx])) < 0.01)
-              : /virgo|gift/i.test(`${skuVal} ${prodVal} ${varVal}`);
+            priceCols.length > 0 &&
+            priceCols.every((cIdx) => Math.abs(parseExcelMoney(row[cIdx])) < 0.01);
+          const isNamedGiftRow = /\b(virgo|r\.virgo|gift)\b/i.test(`${skuVal} ${prodVal} ${varVal}`);
 
-          if (!isZeroPriceRow) continue;
+          if (!isZeroPriceRow && !isNamedGiftRow) continue;
           if (!skuVal && !prodVal && !varVal) continue;
 
           // Pastikan Nama Gift (misal VIRGO) masuk ke Kolom L (gift_variant) dan Kode Barang/SKU (misal R.VIRGO ..._01018835) masuk ke Kolom M (gift_sku),
