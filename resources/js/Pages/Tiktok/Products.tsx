@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import * as XLSX from 'xlsx';
@@ -286,7 +286,71 @@ export default function TiktokProductsIndex({
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [zeroingOutId, setZeroingOutId] = useState<number | null>(null);
+  const [selectedZeroIds, setSelectedZeroIds] = useState<number[]>([]);
+  const [isZeroingSelected, setIsZeroingSelected] = useState(false);
+  const [confirmZeroSelected, setConfirmZeroSelected] = useState(false);
   const autoSyncInFlightRef = useRef(false);
+
+  const selectableZeroIds = useMemo(
+    () => products.data.filter((p) => (p.stock ?? 0) > 0).map((p) => p.id),
+    [products.data]
+  );
+
+  const allVisibleZeroSelected =
+    selectableZeroIds.length > 0 &&
+    selectableZeroIds.every((id) => selectedZeroIds.includes(id));
+
+  function toggleSelectZeroId(id: number) {
+    setConfirmZeroSelected(false);
+    setSelectedZeroIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAllZeroIds() {
+    setConfirmZeroSelected(false);
+    if (allVisibleZeroSelected) {
+      setSelectedZeroIds((prev) => prev.filter((id) => !selectableZeroIds.includes(id)));
+    } else {
+      setSelectedZeroIds((prev) => Array.from(new Set([...prev, ...selectableZeroIds])));
+    }
+  }
+
+  async function executeZeroOutSelected() {
+    if (selectedZeroIds.length === 0) return;
+    setIsZeroingSelected(true);
+    setZeroOutSuccessMessage(null);
+    try {
+      const csrfToken = (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
+      const resp = await fetch('/tiktok-products/zero-out', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': csrfToken,
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify({
+          product_ids: selectedZeroIds,
+          source: 'bulk',
+        }),
+      });
+      const resJson = await resp.json();
+      if (resJson.status === 'success') {
+        const msg = resJson.message || `Berhasil mengosongkan stok ${resJson.updated_count ?? selectedZeroIds.length} variasi di TikTok!`;
+        setSelectedZeroIds([]);
+        setConfirmZeroSelected(false);
+        setZeroOutSuccessMessage(msg);
+        setToastNotice({ message: msg, type: 'success' });
+        router.reload({ only: ['products', 'summary', 'workQueue', 'zeroRestoreSummary'] });
+      } else {
+        setToastNotice({ message: resJson.message || 'Gagal mengosongkan stok terpilih di TikTok.', type: 'error' });
+      }
+    } catch (err: any) {
+      setToastNotice({ message: 'Terjadi kesalahan: ' + (err?.message || 'Gagal memproses'), type: 'error' });
+    } finally {
+      setIsZeroingSelected(false);
+    }
+  }
 
   // Auto-sync latar belakang saat halaman dibuka & setiap 2 menit agar produk/varian/stok TikTok selalu up-to-date
   useEffect(() => {
@@ -1852,10 +1916,82 @@ export default function TiktokProductsIndex({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {selectedZeroIds.length > 0 && (
+                <div className="px-4 py-3 bg-[#0B132B] text-white flex flex-wrap items-center justify-between gap-3 border-b border-slate-800">
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-rose-600 text-white font-bold">
+                      {selectedZeroIds.length}
+                    </span>
+                    <span className="font-semibold">
+                      {confirmZeroSelected
+                        ? `Yakin kosongkan stok ${selectedZeroIds.length} variasi terpilih di TikTok sekarang?`
+                        : 'variasi dipilih untuk dikosongkan stoknya di TikTok'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {!confirmZeroSelected ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmZeroSelected(true)}
+                          disabled={isZeroingSelected}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor" className="w-3.5 h-3.5">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                          </svg>
+                          Kosongkan Stok Terpilih ({selectedZeroIds.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedZeroIds([]);
+                            setConfirmZeroSelected(false);
+                          }}
+                          disabled={isZeroingSelected}
+                          className="px-2.5 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 text-xs font-medium transition-colors cursor-pointer"
+                        >
+                          Batal Pilih
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={executeZeroOutSelected}
+                          disabled={isZeroingSelected}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isZeroingSelected ? 'Mengosongkan...' : `Ya, Set 0 (${selectedZeroIds.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmZeroSelected(false)}
+                          disabled={isZeroingSelected}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-900 text-white font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap">
+                    <th className="py-2.5 px-2 text-center w-9">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleZeroSelected}
+                        disabled={selectableZeroIds.length === 0 || isZeroingSelected}
+                        onChange={toggleSelectAllZeroIds}
+                        className="w-3.5 h-3.5 rounded border-slate-500 text-rose-600 focus:ring-rose-500 cursor-pointer disabled:opacity-30"
+                        title="Pilih semua variasi yang masih punya stok di halaman ini"
+                      />
+                    </th>
                     <th className="py-2.5 px-2 text-center w-8">No</th>
                     <th className="py-2.5 px-2.5 w-36">SKU Utama / Variasi</th>
                     <th className="py-2.5 px-2.5 min-w-[140px] max-w-[200px]">Nama Barang</th>
@@ -1883,6 +2019,16 @@ export default function TiktokProductsIndex({
 
                     return (
                       <tr key={p.id} className={rowClass}>
+                        <td className="py-2 px-2 text-center w-9 whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            disabled={!hasStock || isZeroingSelected}
+                            checked={selectedZeroIds.includes(p.id)}
+                            onChange={() => toggleSelectZeroId(p.id)}
+                            className="w-3.5 h-3.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer disabled:opacity-30"
+                            aria-label={`Pilih ${p.sku || p.item_name} untuk dikosongkan`}
+                          />
+                        </td>
                         <td className="py-2 px-2 text-center text-xs font-bold text-slate-400 w-8 whitespace-nowrap">
                           {rowNumber}
                         </td>
@@ -2206,6 +2352,7 @@ export default function TiktokProductsIndex({
                 </tbody>
               </table>
             </div>
+            </>
           )}
 
           {/* Pagination Bar - Konsisten dengan Cut Off */}

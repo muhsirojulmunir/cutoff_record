@@ -103,7 +103,7 @@
     "name": "xlsx"
   },
   "resources/css/app.css": {
-    "file": "assets/app-Dk1R8JQQ.css",
+    "file": "assets/app-Bdw0IyMr.css",
     "name": "app",
     "names": [
       "app.css"
@@ -279,7 +279,7 @@
     ]
   },
   "resources/js/Pages/Shopee/Products.tsx": {
-    "file": "assets/Products-BelkzbF7.js",
+    "file": "assets/Products-OxtAwtiJ.js",
     "name": "Products",
     "src": "resources/js/Pages/Shopee/Products.tsx",
     "isDynamicEntry": true,
@@ -333,7 +333,7 @@
     ]
   },
   "resources/js/Pages/Tiktok/Products.tsx": {
-    "file": "assets/Products-DPR2uyk1.js",
+    "file": "assets/Products-CKqqW4vp.js",
     "name": "Products",
     "src": "resources/js/Pages/Tiktok/Products.tsx",
     "isDynamicEntry": true,
@@ -380,7 +380,7 @@
     ]
   },
   "resources/js/app.tsx": {
-    "file": "assets/app-BaGEMd1I.js",
+    "file": "assets/app-C7tolQUc.js",
     "name": "app",
     "src": "resources/js/app.tsx",
     "isEntry": true,
