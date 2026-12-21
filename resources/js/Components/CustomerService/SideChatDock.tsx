@@ -165,9 +165,16 @@ export default function SideChatDock({ isOpen: controlledIsOpen, onClose }: Side
     return () => window.removeEventListener('cs-active-conversation-changed', handleActiveChanged as any);
   }, []);
 
+  const isOpenRef = useRef(isOpen);
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
   useEffect(() => {
     let isMounted = true;
+    let tick = 0;
     const fetchLive = () => {
+      if (document.hidden) return;
       fetch('/customer-service/poll', {
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
       })
@@ -185,10 +192,19 @@ export default function SideChatDock({ isOpen: controlledIsOpen, onClose }: Side
     };
 
     fetchLive();
-    const interval = setInterval(fetchLive, 10000);
+    // Laci chat terbuka: 10 detik. Tertutup: 30 detik (cukup untuk badge unread). Tab disembunyikan: berhenti.
+    const interval = setInterval(() => {
+      tick += 1;
+      if (isOpenRef.current || tick % 3 === 0) fetchLive();
+    }, 10000);
+    const onVisible = () => {
+      if (!document.hidden) fetchLive();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       isMounted = false;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 

@@ -1120,9 +1120,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
     const timer = setInterval(() => {
       setCurrentTimeMs(Date.now());
 
-      if (!isLiveActive) return;
-
-      // Don't auto-refresh if user has any modal/form active
+      if (!isLiveActive || document.hidden) return;
       if (editingOrder || isCreateModalOpen || isImportModalOpen || isImportJlModalOpen || reviewMenuState || resolveMenuState) {
         return;
       }

@@ -232,8 +232,8 @@ class DashboardController extends Controller
         $metricCols = "
             COALESCE(SUM(est_net_income), 0) as total_omset,
             COALESCE(SUM(marketplace_net_payout), 0) as total_net_payout,
-            COUNT(CASE WHEN order_status NOT LIKE '%Batal%' AND order_status NOT LIKE '%Cancel%' THEN 1 END) as total_orders,
-            COALESCE(SUM(CASE WHEN shipping_courier IS NOT NULL AND shipping_courier != '' AND order_status NOT LIKE '%Batal%' AND order_status NOT LIKE '%Cancel%' THEN 1 ELSE 0 END), 0) as total_pengiriman
+            COUNT(CASE WHEN COALESCE(order_status, '') NOT LIKE '%Batal%' AND COALESCE(order_status, '') NOT LIKE '%Cancel%' THEN 1 END) as total_orders,
+            COALESCE(SUM(CASE WHEN shipping_courier IS NOT NULL AND shipping_courier != '' AND COALESCE(order_status, '') NOT LIKE '%Batal%' AND COALESCE(order_status, '') NOT LIKE '%Cancel%' THEN 1 ELSE 0 END), 0) as total_pengiriman
         ";
 
         $currentStats = (clone $query)->selectRaw($metricCols)->first();

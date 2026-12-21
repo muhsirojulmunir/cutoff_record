@@ -27,6 +27,24 @@ class CustomerServiceManager
      */
     public function ensureSchema(): void
     {
+        // Hindari DELETE/cek skema berulang di setiap polling chat (cukup tiap 5 menit)
+        static $verified = false;
+        $skipCache = app()->runningUnitTests();
+        if (! $skipCache) {
+            if ($verified) {
+                return;
+            }
+            try {
+                if (\Illuminate\Support\Facades\Cache::store('file')->get('cs_schema_ensured_v1') === true) {
+                    $verified = true;
+
+                    return;
+                }
+            } catch (\Throwable) {
+                // Lanjutkan pengecekan penuh bila cache gagal dibaca
+            }
+        }
+
         try {
             if (! Schema::hasTable('cs_conversations')) {
                 Schema::create('cs_conversations', function (Blueprint $table) {
@@ -107,6 +125,15 @@ class CustomerServiceManager
                         'last_message'        => $lastRealMsg->text,
                         'last_message_sender' => $lastRealMsg->sender,
                     ]);
+                }
+            }
+
+            if (! $skipCache) {
+                $verified = true;
+                try {
+                    \Illuminate\Support\Facades\Cache::store('file')->put('cs_schema_ensured_v1', true, 300);
+                } catch (\Throwable) {
+                    // Abaikan jika cache tidak bisa ditulis
                 }
             }
         } catch (\Throwable $e) {
@@ -427,10 +454,10 @@ class CustomerServiceManager
                     if ($matchedOrder) {
                         $buyerName = ($matchedOrder instanceof TiktokOrder)
                             ? ($matchedOrder->recipient_data['name'] ?? $matchedOrder->buyer_username ?? ('Pembeli TikTok #' . $suffix))
-                            : ($matchedOrder->buyer_name ?? ('Pembeli TikTok #' . $suffix));
+                            : ($matchedOrder->buyer_username ?? ('Pembeli TikTok #' . $suffix));
                         $buyerUsername = ($matchedOrder instanceof TiktokOrder)
                             ? ($matchedOrder->buyer_username ?: ('tt_buyer_' . $suffix))
-                            : ($matchedOrder->buyer_name ?: ('tt_buyer_' . $suffix));
+                            : ($matchedOrder->buyer_username ?: ('tt_buyer_' . $suffix));
                     } else {
                         $buyerName = 'Pembeli TikTok #' . $suffix;
                         $buyerUsername = 'tt_buyer_' . $suffix;
@@ -1046,8 +1073,8 @@ class CustomerServiceManager
                         $buyerName = $realOrder->recipient_data['name'] ?? $realOrder->buyer_username ?? ('Pembeli TikTok #' . $suffix);
                         $buyerUsername = $realOrder->buyer_username ?: ('tt_buyer_' . $suffix);
                     } else {
-                        $buyerName = $realOrder->buyer_name ?? ('Pembeli TikTok #' . $suffix);
-                        $buyerUsername = $realOrder->buyer_name ?? ('tt_buyer_' . $suffix);
+                        $buyerName = $realOrder->buyer_username ?? ('Pembeli TikTok #' . $suffix);
+                        $buyerUsername = $realOrder->buyer_username ?? ('tt_buyer_' . $suffix);
                     }
                 } else {
                     $buyerName = 'Pembeli TikTok #' . $suffix;
