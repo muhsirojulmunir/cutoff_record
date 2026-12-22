@@ -3,7 +3,7 @@ import { Fragment, useState } from 'react';
 import * as XLSX from 'xlsx';
 import AppLayout from '../../Layouts/AppLayout';
 import { PageProps } from '../../Types';
-import { parseKartuPiutangBuffer } from '../../Utils/parseKartuPiutang';
+import { parseKartuPiutangDetailed, SkippedPiutangRow } from '../../Utils/parseKartuPiutang';
 
 interface PiutangPreviewItem {
   order_number: string;
@@ -15,12 +15,21 @@ interface PiutangPreviewItem {
   is_changed: boolean;
 }
 
+interface PiutangUnmatchedItem {
+  order_number: string;
+  jl_number: string;
+  debet?: number | null;
+  reason: string;
+}
+
 interface PiutangPreviewData {
   total_excel: number;
   total_matched: number;
   total_unmatched: number;
   total_changed: number;
   matched: PiutangPreviewItem[];
+  unmatched: PiutangUnmatchedItem[];
+  skipped: SkippedPiutangRow[];
 }
 
 interface SettlementRow {
@@ -88,13 +97,13 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
   const [dateFrom, setDateFrom] = useState(filters.date_from || '');
   const [dateTo, setDateTo] = useState(filters.date_to || '');
   const [uploading, setUploading] = useState(false);
-  const [syncingCutOff, setSyncingCutOff] = useState(false);
   const [editingRow, setEditingRow] = useState<SettlementRow | null>(null);
   const [editDesc, setEditDesc] = useState('');
   const [editBrutoRevisi, setEditBrutoRevisi] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [parsingPiutang, setParsingPiutang] = useState(false);
   const [piutangPreview, setPiutangPreview] = useState<PiutangPreviewData | null>(null);
+  const [previewTab, setPreviewTab] = useState<'matched' | 'unmatched'>('matched');
   const [savingPiutang, setSavingPiutang] = useState(false);
 
   function applyFilters(nextType = filters.type, nextSearch = search, nextFrom = dateFrom, nextTo = dateTo) {
@@ -198,18 +207,6 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
     reader.readAsArrayBuffer(file);
   }
 
-  function handleSyncCutOff() {
-    setSyncingCutOff(true);
-    router.post(
-      '/pelunasan-sh/sync-cutoff',
-      {},
-      {
-        preserveScroll: true,
-        onFinish: () => setSyncingCutOff(false),
-      }
-    );
-  }
-
   function handleUploadKartuPiutang(file: File) {
     setParsingPiutang(true);
     const reader = new FileReader();
@@ -217,9 +214,9 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
       try {
         const buffer = e.target?.result;
         if (!buffer) throw new Error('File kosong atau gagal dibaca.');
-        const unique = parseKartuPiutangBuffer(buffer as ArrayBuffer);
-        if (unique.length === 0) {
-          alert('Tidak ditemukan data Nomor JL & Nomor Pesanan di file Excel ini.');
+        const parsed = parseKartuPiutangDetailed(buffer as ArrayBuffer);
+        if (parsed.items.length === 0) {
+          alert('Tidak ditemukan pasangan Nomor JL & Nomor Pesanan di file Excel ini.');
           return;
         }
         const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
@@ -231,19 +228,22 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
             Accept: 'application/json',
             'X-CSRF-TOKEN': csrfToken,
           },
-          body: JSON.stringify({ items: unique }),
+          body: JSON.stringify({ items: parsed.items }),
         });
         const data = await res.json();
         if (!res.ok || !data?.success) {
           alert(data?.message || 'Gagal mencocokkan Kartu Piutang dengan data ERP.');
           return;
         }
+        setPreviewTab('matched');
         setPiutangPreview({
           total_excel: data.total_excel,
           total_matched: data.total_matched,
           total_unmatched: data.total_unmatched,
           total_changed: data.total_changed,
           matched: data.matched || [],
+          unmatched: data.unmatched || [],
+          skipped: parsed.skippedRows,
         });
       } catch (err: any) {
         alert(err?.message || 'Gagal membaca file Excel Kartu Piutang.');
@@ -331,17 +331,8 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleSyncCutOff}
-              disabled={syncingCutOff}
-              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 disabled:opacity-50"
-            >
-              {syncingCutOff ? 'Menyinkronkan...' : 'Sync JL & Bruto dari Cut Off'}
-            </button>
-
             <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-blue-600 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">
-              <span>{parsingPiutang ? 'Membaca...' : 'Import Kartu Piutang'}</span>
+              <span>{parsingPiutang ? 'Membaca...' : 'Import No. JL & Bruto'}</span>
               <input
                 type="file"
                 accept=".xlsx,.xls"
@@ -378,7 +369,7 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
         {(summary.missing_jl_count > 0 || summary.missing_bruto_count > 0) && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
-              <strong>Perhatian:</strong> Admin belum mengupload Kartu Piutang untuk semua transaksi (Belum JL: <strong>{summary.missing_jl_count}</strong>, Belum Bruto: <strong>{summary.missing_bruto_count}</strong>). Anda bisa menunggu Admin upload di Pesanan Cut Off, atau langsung klik <strong>Import Kartu Piutang</strong> di atas.
+              <strong>Perhatian:</strong> Admin belum mengupload Kartu Piutang untuk semua transaksi (Belum JL: <strong>{summary.missing_jl_count}</strong>, Belum Bruto: <strong>{summary.missing_bruto_count}</strong>). Anda bisa klik <strong>Import No. JL &amp; Bruto</strong> di atas untuk mengisi langsung dari Excel Kartu Piutang.
             </div>
           </div>
         )}
@@ -661,15 +652,15 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
           </form>
         </div>
       )}
-      {/* Modal Preview Import Kartu Piutang */}
+      {/* Modal Preview Import No. JL & Bruto (Kartu Piutang) */}
       {piutangPreview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-3xl rounded-2xl bg-white shadow-xl border border-slate-200 flex flex-col max-h-[85vh]">
+          <div className="w-full max-w-4xl rounded-2xl bg-white shadow-xl border border-slate-200 flex flex-col max-h-[85vh]">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Preview Import Kartu Piutang (JL &amp; Bruto)</h3>
+                <h3 className="text-sm font-bold text-slate-900">Preview Import No. JL &amp; Bruto (Kartu Piutang)</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Terbaca: <strong>{piutangPreview.total_excel}</strong> | Cocok ERP: <strong className="text-emerald-700">{piutangPreview.total_matched}</strong> | Berubah: <strong className="text-blue-700">{piutangPreview.total_changed}</strong> | Tidak cocok: <strong>{piutangPreview.total_unmatched}</strong>
+                  Terbaca: <strong>{piutangPreview.total_excel}</strong> | Sukses/Cocok: <strong className="text-emerald-700">{piutangPreview.total_matched}</strong> | Berubah: <strong className="text-blue-700">{piutangPreview.total_changed}</strong> | Tidak Cocok/Dilewati: <strong className="text-rose-700">{piutangPreview.total_unmatched + piutangPreview.skipped.length}</strong>
                 </p>
               </div>
               <button
@@ -681,52 +672,108 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
                 Tutup
               </button>
             </div>
-            <div className="px-5 py-2.5 bg-blue-50 border-b border-blue-100 text-[11px] text-blue-800">
-              Aturan default: <strong>Baris atas = No. JL Utama</strong> (Debet masuk BRUTO) &amp; <strong>Baris bawah = No. JL Gift</strong>. Aman dijalankan ulang meski Admin sudah upload.
+            <div className="px-5 py-2.5 bg-blue-50 border-b border-blue-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-blue-800">
+              <span>
+                Aturan default: <strong>Baris atas = No. JL Utama</strong> (Debet masuk BRUTO) &amp; <strong>Baris bawah = No. JL Gift</strong>.
+              </span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewTab('matched')}
+                  className={`px-2.5 py-1 rounded-lg font-bold ${previewTab === 'matched' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border border-slate-200'}`}
+                >
+                  Sukses / Siap Import ({piutangPreview.matched.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewTab('unmatched')}
+                  className={`px-2.5 py-1 rounded-lg font-bold ${previewTab === 'unmatched' ? 'bg-rose-600 text-white' : 'bg-white text-slate-700 border border-slate-200'}`}
+                >
+                  Tidak Cocok / Dilewati ({piutangPreview.unmatched.length + piutangPreview.skipped.length})
+                </button>
+              </div>
             </div>
             <div className="overflow-auto flex-1">
-              <table className="w-full text-left border-collapse">
-                <thead className="sticky top-0 bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-2">No. Pesanan</th>
-                    <th className="px-4 py-2">JL Sebelumnya</th>
-                    <th className="px-4 py-2">JL Utama Baru</th>
-                    <th className="px-4 py-2 text-right">Debet (Bruto)</th>
-                    <th className="px-4 py-2">JL Gift</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {piutangPreview.matched.map((item) => (
-                    <tr key={item.order_number} className="hover:bg-slate-50">
-                      <td className="px-4 py-2 font-mono font-semibold text-slate-800">{item.order_number}</td>
-                      <td className="px-4 py-2 font-mono text-slate-500">{item.current_jl || '—'}</td>
-                      <td className="px-4 py-2 font-mono font-bold text-blue-700">{item.new_jl}</td>
-                      <td className="px-4 py-2 font-mono text-right text-slate-800">{fmtNum(item.debet)}</td>
-                      <td className="px-4 py-2 font-mono text-slate-600">
-                        {item.new_gift_jl ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>{item.new_gift_jl}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleSwapPiutangPair(item.order_number)}
-                              className="px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-[10px] font-sans font-semibold text-amber-800 hover:bg-amber-100"
-                            >
-                              Tukar
-                            </button>
-                          </span>
-                        ) : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                  {piutangPreview.matched.length === 0 && (
+              {previewTab === 'matched' ? (
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                        Tidak ada nomor pesanan yang cocok dengan database ERP.
-                      </td>
+                      <th className="px-4 py-2">No. Pesanan</th>
+                      <th className="px-4 py-2">JL Sebelumnya</th>
+                      <th className="px-4 py-2">JL Utama Baru</th>
+                      <th className="px-4 py-2 text-right">Debet (Bruto)</th>
+                      <th className="px-4 py-2">JL Gift</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {piutangPreview.matched.map((item) => (
+                      <tr key={item.order_number} className="hover:bg-slate-50">
+                        <td className="px-4 py-2 font-mono font-semibold text-slate-800">{item.order_number}</td>
+                        <td className="px-4 py-2 font-mono text-slate-500">{item.current_jl || '—'}</td>
+                        <td className="px-4 py-2 font-mono font-bold text-blue-700">{item.new_jl}</td>
+                        <td className="px-4 py-2 font-mono text-right text-slate-800">{fmtNum(item.debet)}</td>
+                        <td className="px-4 py-2 font-mono text-slate-600">
+                          {item.new_gift_jl ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span>{item.new_gift_jl}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleSwapPiutangPair(item.order_number)}
+                                className="px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-[10px] font-sans font-semibold text-amber-800 hover:bg-amber-100"
+                              >
+                                Tukar
+                              </button>
+                            </span>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                    {piutangPreview.matched.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                          Tidak ada nomor pesanan yang cocok dengan database ERP / Pelunasan SH.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                    <tr>
+                      <th className="px-4 py-2">No. Pesanan / Baris</th>
+                      <th className="px-4 py-2">No. JL</th>
+                      <th className="px-4 py-2 text-right">Debet</th>
+                      <th className="px-4 py-2">Keterangan / Alasan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {piutangPreview.skipped.map((s) => (
+                      <tr key={`skip-${s.row_num}-${s.jl_number}`} className="bg-amber-50/40">
+                        <td className="px-4 py-2 font-mono text-slate-600">Baris #{s.row_num}</td>
+                        <td className="px-4 py-2 font-mono font-semibold text-slate-800">{s.jl_number}</td>
+                        <td className="px-4 py-2 font-mono text-right text-slate-800">{fmtNum(s.debet)}</td>
+                        <td className="px-4 py-2 text-rose-700">{s.reason} ({s.uraian})</td>
+                      </tr>
+                    ))}
+                    {piutangPreview.unmatched.map((u) => (
+                      <tr key={`unm-${u.order_number}-${u.jl_number}`}>
+                        <td className="px-4 py-2 font-mono font-semibold text-slate-800">{u.order_number}</td>
+                        <td className="px-4 py-2 font-mono text-slate-700">{u.jl_number}</td>
+                        <td className="px-4 py-2 font-mono text-right text-slate-800">{fmtNum(u.debet)}</td>
+                        <td className="px-4 py-2 text-rose-700">{u.reason}</td>
+                      </tr>
+                    ))}
+                    {piutangPreview.unmatched.length === 0 && piutangPreview.skipped.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-8 text-center text-emerald-700 font-medium">
+                          Semua baris Kartu Piutang cocok 100%!
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
             </div>
             <div className="px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
               <button

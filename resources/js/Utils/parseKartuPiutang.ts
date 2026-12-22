@@ -8,11 +8,24 @@ export interface JlExcelRow {
   gift_debet?: number | null;
 }
 
+export interface SkippedPiutangRow {
+  row_num: number;
+  jl_number: string;
+  uraian: string;
+  debet?: number | null;
+  reason: string;
+}
+
+export interface ParsedKartuPiutangResult {
+  items: JlExcelRow[];
+  skippedRows: SkippedPiutangRow[];
+}
+
 /**
- * Parse Excel Kartu Piutang menjadi daftar pasangan No. Pesanan, No. JL Utama, Debet, dan No. JL Gift.
- * Aturan default: baris atas = JL Utama + Debet Utama, baris bawah (jika order sama & JL beda) = JL Gift.
+ * Parse Excel Kartu Piutang menjadi daftar pasangan No. Pesanan, No. JL Utama, Debet, dan No. JL Gift,
+ * sekaligus mencatat baris JL yang tidak memiliki No. Pesanan valid agar terlihat di preview.
  */
-export function parseKartuPiutangBuffer(buffer: ArrayBuffer): JlExcelRow[] {
+export function parseKartuPiutangDetailed(buffer: ArrayBuffer): ParsedKartuPiutangResult {
   const workbook = XLSX.read(buffer, { type: 'array' });
   const sheetName = workbook.SheetNames[0];
   const sheet = workbook.Sheets[sheetName];
@@ -74,6 +87,7 @@ export function parseKartuPiutangBuffer(buffer: ArrayBuffer): JlExcelRow[] {
   };
 
   const extracted: JlExcelRow[] = [];
+  const skippedRows: SkippedPiutangRow[] = [];
 
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
@@ -135,9 +149,18 @@ export function parseKartuPiutangBuffer(buffer: ArrayBuffer): JlExcelRow[] {
       }
     }
 
+    const debetVal = headerDebetIdx !== -1 ? parsePiutangDebet(row[headerDebetIdx]) : null;
     if (jl && orderNumber) {
-      const debetVal = headerDebetIdx !== -1 ? parsePiutangDebet(row[headerDebetIdx]) : null;
       extracted.push({ order_number: orderNumber, jl_number: jl, debet: debetVal });
+    } else if (jl) {
+      const uraianText = row.map((v) => String(v ?? '').trim()).filter(Boolean).join(' | ');
+      skippedRows.push({
+        row_num: r + 1,
+        jl_number: jl,
+        uraian: uraianText,
+        debet: debetVal,
+        reason: 'Baris JL tidak memiliki No. Pesanan di kolom Uraian',
+      });
     }
   }
 
@@ -153,5 +176,12 @@ export function parseKartuPiutangBuffer(buffer: ArrayBuffer): JlExcelRow[] {
     }
   }
 
-  return Array.from(uniqueMap.values());
+  return {
+    items: Array.from(uniqueMap.values()),
+    skippedRows,
+  };
+}
+
+export function parseKartuPiutangBuffer(buffer: ArrayBuffer): JlExcelRow[] {
+  return parseKartuPiutangDetailed(buffer).items;
 }

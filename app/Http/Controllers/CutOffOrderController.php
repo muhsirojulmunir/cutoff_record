@@ -1189,13 +1189,20 @@ XML;
             $items
         ))));
 
-        // Ambil data pesanan yang cocok dari DB (pencocokan trim + case-insensitive)
+        // Ambil data pesanan yang cocok dari DB CutOffOrder maupun ShopeeSettlement (pencocokan trim + case-insensitive)
         $dbOrders = collect();
+        $settlementOrders = collect();
         if (! empty($orderNumbersUpper)) {
             $dbOrders = CutOffOrder::query()
                 ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $orderNumbersUpper)
                 ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'jl_number', 'gift_jl_number', 'gift_enabled', 'order_status'])
                 ->keyBy(fn ($o) => strtoupper(trim((string) $o->order_number)));
+
+            \App\Models\ShopeeSettlement::ensureSchema();
+            $settlementOrders = \App\Models\ShopeeSettlement::query()
+                ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $orderNumbersUpper)
+                ->get(['id', 'order_number', 'jl_number', 'bruto'])
+                ->keyBy(fn ($s) => strtoupper(trim((string) $s->order_number)));
         }
 
         $matched = [];
@@ -1209,6 +1216,7 @@ XML;
             $newGiftJl = isset($item['gift_jl_number']) && trim((string) $item['gift_jl_number']) !== ''
                 ? trim((string) $item['gift_jl_number'])
                 : null;
+            $debetVal = isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null;
 
             if (isset($dbOrders[$orderKey])) {
                 $db = $dbOrders[$orderKey];
@@ -1229,17 +1237,43 @@ XML;
                     'new_jl'          => $newJl,
                     'current_gift_jl' => $currentGiftJl,
                     'new_gift_jl'     => $newGiftJl,
-                    'debet'           => isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null,
+                    'debet'           => $debetVal,
                     'gift_debet'      => isset($item['gift_debet']) && $item['gift_debet'] !== null ? (float) $item['gift_debet'] : null,
                     'gift_enabled'    => (bool) ($db->gift_enabled ?? false),
                     'order_status'    => $db->order_status,
+                    'is_changed'      => $isChanged,
+                ];
+            } elseif (isset($settlementOrders[$orderKey])) {
+                $st = $settlementOrders[$orderKey];
+                $currentJl = $st->jl_number !== null ? trim((string) $st->jl_number) : null;
+                $currentBruto = $st->bruto !== null ? (float) $st->bruto : null;
+                $isChanged = ($currentJl !== $newJl) || ($debetVal !== null && $currentBruto !== $debetVal);
+                if ($isChanged) {
+                    $totalChanged++;
+                }
+
+                $matched[] = [
+                    'id'              => $st->id,
+                    'order_number'    => $st->order_number,
+                    'channel'         => 'SH',
+                    'buyer_username'  => null,
+                    'sku_utama'       => null,
+                    'current_jl'      => $currentJl,
+                    'new_jl'          => $newJl,
+                    'current_gift_jl' => null,
+                    'new_gift_jl'     => $newGiftJl,
+                    'debet'           => $debetVal,
+                    'gift_debet'      => isset($item['gift_debet']) && $item['gift_debet'] !== null ? (float) $item['gift_debet'] : null,
+                    'gift_enabled'    => false,
+                    'order_status'    => null,
                     'is_changed'      => $isChanged,
                 ];
             } else {
                 $unmatched[] = [
                     'order_number' => $orderNo,
                     'jl_number'    => $newJl,
-                    'reason'       => 'Nomor pesanan belum ada di database ERP',
+                    'debet'        => $debetVal,
+                    'reason'       => 'Nomor pesanan belum ada di Pesanan Cut Off maupun Pelunasan SH',
                 ];
             }
         }
@@ -1303,10 +1337,10 @@ XML;
                 if ($debet !== null) {
                     $settlementCols['bruto'] = $debet;
                 }
-                \App\Models\ShopeeSettlement::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                $settlementAffected = \App\Models\ShopeeSettlement::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
                     ->update($settlementCols);
 
-                $updatedCount += $affected;
+                $updatedCount += max($affected, $settlementAffected);
             }
         });
 
