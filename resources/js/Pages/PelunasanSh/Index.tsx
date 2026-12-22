@@ -3,6 +3,25 @@ import { Fragment, useState } from 'react';
 import * as XLSX from 'xlsx';
 import AppLayout from '../../Layouts/AppLayout';
 import { PageProps } from '../../Types';
+import { parseKartuPiutangBuffer } from '../../Utils/parseKartuPiutang';
+
+interface PiutangPreviewItem {
+  order_number: string;
+  current_jl: string | null;
+  new_jl: string;
+  new_gift_jl?: string | null;
+  debet?: number | null;
+  gift_debet?: number | null;
+  is_changed: boolean;
+}
+
+interface PiutangPreviewData {
+  total_excel: number;
+  total_matched: number;
+  total_unmatched: number;
+  total_changed: number;
+  matched: PiutangPreviewItem[];
+}
 
 interface SettlementRow {
   id: number;
@@ -74,6 +93,9 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
   const [editDesc, setEditDesc] = useState('');
   const [editBrutoRevisi, setEditBrutoRevisi] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [parsingPiutang, setParsingPiutang] = useState(false);
+  const [piutangPreview, setPiutangPreview] = useState<PiutangPreviewData | null>(null);
+  const [savingPiutang, setSavingPiutang] = useState(false);
 
   function applyFilters(nextType = filters.type, nextSearch = search, nextFrom = dateFrom, nextTo = dateTo) {
     router.get(
@@ -188,6 +210,88 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
     );
   }
 
+  function handleUploadKartuPiutang(file: File) {
+    setParsingPiutang(true);
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const buffer = e.target?.result;
+        if (!buffer) throw new Error('File kosong atau gagal dibaca.');
+        const unique = parseKartuPiutangBuffer(buffer as ArrayBuffer);
+        if (unique.length === 0) {
+          alert('Tidak ditemukan data Nomor JL & Nomor Pesanan di file Excel ini.');
+          return;
+        }
+        const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
+        const res = await fetch('/cut-off-orders/import-jl/preview', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-CSRF-TOKEN': csrfToken,
+          },
+          body: JSON.stringify({ items: unique }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.success) {
+          alert(data?.message || 'Gagal mencocokkan Kartu Piutang dengan data ERP.');
+          return;
+        }
+        setPiutangPreview({
+          total_excel: data.total_excel,
+          total_matched: data.total_matched,
+          total_unmatched: data.total_unmatched,
+          total_changed: data.total_changed,
+          matched: data.matched || [],
+        });
+      } catch (err: any) {
+        alert(err?.message || 'Gagal membaca file Excel Kartu Piutang.');
+      } finally {
+        setParsingPiutang(false);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function handleSwapPiutangPair(orderNumber: string) {
+    if (!piutangPreview) return;
+    setPiutangPreview({
+      ...piutangPreview,
+      matched: piutangPreview.matched.map((m) => {
+        if (m.order_number !== orderNumber || !m.new_gift_jl) return m;
+        return {
+          ...m,
+          new_jl: m.new_gift_jl,
+          new_gift_jl: m.new_jl,
+          debet: m.gift_debet ?? null,
+          gift_debet: m.debet ?? null,
+        };
+      }),
+    });
+  }
+
+  function handleConfirmPiutang() {
+    if (!piutangPreview || piutangPreview.matched.length === 0) return;
+    setSavingPiutang(true);
+    router.post(
+      '/cut-off-orders/import-jl',
+      {
+        items: piutangPreview.matched.map((m) => ({
+          order_number: m.order_number,
+          jl_number: m.new_jl,
+          debet: m.debet ?? null,
+          gift_jl_number: m.new_gift_jl ?? null,
+        })),
+      },
+      {
+        preserveScroll: true,
+        onSuccess: () => setPiutangPreview(null),
+        onFinish: () => setSavingPiutang(false),
+      }
+    );
+  }
+
   function openEditModal(row: SettlementRow) {
     setEditingRow(row);
     setEditDesc(row.description || '');
@@ -236,6 +340,21 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
               {syncingCutOff ? 'Menyinkronkan...' : 'Sync JL & Bruto dari Cut Off'}
             </button>
 
+            <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-blue-600 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">
+              <span>{parsingPiutang ? 'Membaca...' : 'Import Kartu Piutang'}</span>
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                disabled={parsingPiutang}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleUploadKartuPiutang(f);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+
             <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold shadow-xs">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
@@ -255,6 +374,14 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
             </label>
           </div>
         </div>
+
+        {(summary.missing_jl_count > 0 || summary.missing_bruto_count > 0) && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <strong>Perhatian:</strong> Admin belum mengupload Kartu Piutang untuk semua transaksi (Belum JL: <strong>{summary.missing_jl_count}</strong>, Belum Bruto: <strong>{summary.missing_bruto_count}</strong>). Anda bisa menunggu Admin upload di Pesanan Cut Off, atau langsung klik <strong>Import Kartu Piutang</strong> di atas.
+            </div>
+          </div>
+        )}
 
         {flash?.success && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
@@ -532,6 +659,94 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Modal Preview Import Kartu Piutang */}
+      {piutangPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-3xl rounded-2xl bg-white shadow-xl border border-slate-200 flex flex-col max-h-[85vh]">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Preview Import Kartu Piutang (JL &amp; Bruto)</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Terbaca: <strong>{piutangPreview.total_excel}</strong> | Cocok ERP: <strong className="text-emerald-700">{piutangPreview.total_matched}</strong> | Berubah: <strong className="text-blue-700">{piutangPreview.total_changed}</strong> | Tidak cocok: <strong>{piutangPreview.total_unmatched}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPiutangPreview(null)}
+                disabled={savingPiutang}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-700"
+              >
+                Tutup
+              </button>
+            </div>
+            <div className="px-5 py-2.5 bg-blue-50 border-b border-blue-100 text-[11px] text-blue-800">
+              Aturan default: <strong>Baris atas = No. JL Utama</strong> (Debet masuk BRUTO) &amp; <strong>Baris bawah = No. JL Gift</strong>. Aman dijalankan ulang meski Admin sudah upload.
+            </div>
+            <div className="overflow-auto flex-1">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-2">No. Pesanan</th>
+                    <th className="px-4 py-2">JL Sebelumnya</th>
+                    <th className="px-4 py-2">JL Utama Baru</th>
+                    <th className="px-4 py-2 text-right">Debet (Bruto)</th>
+                    <th className="px-4 py-2">JL Gift</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {piutangPreview.matched.map((item) => (
+                    <tr key={item.order_number} className="hover:bg-slate-50">
+                      <td className="px-4 py-2 font-mono font-semibold text-slate-800">{item.order_number}</td>
+                      <td className="px-4 py-2 font-mono text-slate-500">{item.current_jl || '—'}</td>
+                      <td className="px-4 py-2 font-mono font-bold text-blue-700">{item.new_jl}</td>
+                      <td className="px-4 py-2 font-mono text-right text-slate-800">{fmtNum(item.debet)}</td>
+                      <td className="px-4 py-2 font-mono text-slate-600">
+                        {item.new_gift_jl ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{item.new_gift_jl}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleSwapPiutangPair(item.order_number)}
+                              className="px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-[10px] font-sans font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              Tukar
+                            </button>
+                          </span>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                  {piutangPreview.matched.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                        Tidak ada nomor pesanan yang cocok dengan database ERP.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPiutangPreview(null)}
+                disabled={savingPiutang}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmPiutang}
+                disabled={savingPiutang || piutangPreview.matched.length === 0}
+                className="px-4 py-2 rounded-xl bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {savingPiutang ? 'Menyimpan...' : `Simpan JL & Bruto (${piutangPreview.matched.length})`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </AppLayout>
