@@ -337,6 +337,215 @@ class ShopeeSettlementController extends Controller
         return back()->with('success', "Sinkronisasi selesai: {$updated} baris diperbarui No. JL & Bruto dari Cut Off / Kartu Piutang.");
     }
 
+    /**
+     * Preview Kartu Piutang khusus untuk baris Pelunasan SH yang JL atau Bruto-nya masih KOSONG.
+     */
+    public function previewPiutang(Request $request): JsonResponse
+    {
+        $this->authorizeAccess($request);
+        ShopeeSettlement::ensureSchema();
+
+        $validated = $request->validate([
+            'items'                  => ['required', 'array', 'min:1'],
+            'items.*.order_number'   => ['required', 'string'],
+            'items.*.jl_number'      => ['required', 'string'],
+            'items.*.debet'          => ['nullable', 'numeric'],
+            'items.*.gift_jl_number' => ['nullable', 'string', 'max:100'],
+            'items.*.gift_debet'     => ['nullable', 'numeric'],
+        ]);
+
+        $excelByOrder = [];
+        foreach ($validated['items'] as $item) {
+            $key = strtoupper(trim((string) $item['order_number']));
+            if ($key !== '' && ! isset($excelByOrder[$key])) {
+                $excelByOrder[$key] = $item;
+            }
+        }
+
+        $missingRows = ShopeeSettlement::query()
+            ->whereNotNull('order_number')
+            ->where('order_number', '!=', '')
+            ->where('order_number', '!=', '-')
+            ->where(function ($q) {
+                $q->whereNull('jl_number')
+                    ->orWhere('jl_number', '')
+                    ->orWhereNull('bruto');
+            })
+            ->orderByDesc('transaction_at')
+            ->get(['id', 'order_number', 'transaction_at', 'jl_number', 'bruto']);
+
+        $groupedMissing = [];
+        foreach ($missingRows as $row) {
+            $key = strtoupper(trim((string) $row->order_number));
+            if ($key === '') {
+                continue;
+            }
+            if (! isset($groupedMissing[$key])) {
+                $groupedMissing[$key] = [
+                    'order_number'   => trim((string) $row->order_number),
+                    'transaction_at' => $row->transaction_at ? $row->transaction_at->format('Y-m-d H:i') : '-',
+                    'current_jl'     => ! empty($row->jl_number) ? trim((string) $row->jl_number) : null,
+                    'current_bruto'  => $row->bruto !== null ? (float) $row->bruto : null,
+                    'needs_jl'       => empty(trim((string) ($row->jl_number ?? ''))),
+                    'needs_bruto'    => $row->bruto === null,
+                ];
+            } else {
+                if (empty(trim((string) ($row->jl_number ?? '')))) {
+                    $groupedMissing[$key]['needs_jl'] = true;
+                }
+                if ($row->bruto === null) {
+                    $groupedMissing[$key]['needs_bruto'] = true;
+                }
+                if ($groupedMissing[$key]['current_jl'] === null && ! empty($row->jl_number)) {
+                    $groupedMissing[$key]['current_jl'] = trim((string) $row->jl_number);
+                }
+                if ($groupedMissing[$key]['current_bruto'] === null && $row->bruto !== null) {
+                    $groupedMissing[$key]['current_bruto'] = (float) $row->bruto;
+                }
+            }
+        }
+
+        $matched = [];
+        $unmatched = [];
+        foreach ($groupedMissing as $key => $info) {
+            if (isset($excelByOrder[$key])) {
+                $ex = $excelByOrder[$key];
+                $newJl = trim((string) $ex['jl_number']);
+                $debetVal = isset($ex['debet']) && $ex['debet'] !== null ? (float) $ex['debet'] : null;
+                $canFillJl = $info['needs_jl'] && $newJl !== '';
+                $canFillBruto = $info['needs_bruto'] && $debetVal !== null;
+
+                if ($canFillJl || $canFillBruto) {
+                    $matched[] = [
+                        'order_number'   => $info['order_number'],
+                        'transaction_at' => $info['transaction_at'],
+                        'current_jl'     => $info['current_jl'],
+                        'current_bruto'  => $info['current_bruto'],
+                        'new_jl'         => $newJl,
+                        'debet'          => $debetVal,
+                        'new_gift_jl'    => isset($ex['gift_jl_number']) && trim((string) $ex['gift_jl_number']) !== '' ? trim((string) $ex['gift_jl_number']) : null,
+                        'gift_debet'     => isset($ex['gift_debet']) && $ex['gift_debet'] !== null ? (float) $ex['gift_debet'] : null,
+                        'needs_jl'       => $canFillJl,
+                        'needs_bruto'    => $canFillBruto,
+                    ];
+                } else {
+                    $unmatched[] = [
+                        'order_number'   => $info['order_number'],
+                        'transaction_at' => $info['transaction_at'],
+                        'reason'         => 'Ketemu di Excel, tapi nilai Debet kosong sehingga Bruto belum bisa diisi',
+                    ];
+                }
+            } else {
+                $missingParts = [];
+                if ($info['needs_jl']) {
+                    $missingParts[] = 'JL';
+                }
+                if ($info['needs_bruto']) {
+                    $missingParts[] = 'Bruto';
+                }
+                $unmatched[] = [
+                    'order_number'   => $info['order_number'],
+                    'transaction_at' => $info['transaction_at'],
+                    'reason'         => 'Masih kosong (' . implode(' & ', $missingParts) . ') dan belum ada di file Excel ini',
+                ];
+            }
+        }
+
+        // Hitung berapa baris Excel yang diabaikan karena di Pelunasan SH sudah lengkap JL & Bruto-nya
+        $excelKeys = array_keys($excelByOrder);
+        $alreadyComplete = 0;
+        if (! empty($excelKeys)) {
+            $presentKeys = ShopeeSettlement::query()
+                ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $excelKeys)
+                ->pluck('order_number')
+                ->map(fn ($o) => strtoupper(trim((string) $o)))
+                ->unique()
+                ->all();
+            foreach ($presentKeys as $pk) {
+                if (! isset($groupedMissing[$pk])) {
+                    $alreadyComplete++;
+                }
+            }
+        }
+
+        return response()->json([
+            'success'          => true,
+            'total_excel'      => count($excelByOrder),
+            'total_missing_sh' => count($groupedMissing),
+            'already_complete' => $alreadyComplete,
+            'total_matched'    => count($matched),
+            'total_unmatched'  => count($unmatched),
+            'matched'          => $matched,
+            'unmatched'        => $unmatched,
+        ]);
+    }
+
+    /**
+     * Terapkan No. JL & Bruto hanya pada baris Pelunasan SH (dan Cut Off) yang masih kosong.
+     */
+    public function importPiutang(Request $request): RedirectResponse
+    {
+        $this->authorizeAccess($request);
+        ShopeeSettlement::ensureSchema();
+
+        $validated = $request->validate([
+            'items'                  => ['required', 'array', 'min:1'],
+            'items.*.order_number'   => ['required', 'string'],
+            'items.*.jl_number'      => ['required', 'string'],
+            'items.*.debet'          => ['nullable', 'numeric'],
+            'items.*.gift_jl_number' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $items = $validated['items'];
+        $updatedRows = 0;
+        $updatedCutOff = false;
+
+        DB::transaction(function () use ($items, &$updatedRows, &$updatedCutOff) {
+            foreach ($items as $item) {
+                $orderNumber = strtoupper(trim((string) $item['order_number']));
+                $jlNumber = trim((string) $item['jl_number']);
+                $debet = isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null;
+                $giftJl = isset($item['gift_jl_number']) && trim((string) $item['gift_jl_number']) !== ''
+                    ? trim((string) $item['gift_jl_number'])
+                    : null;
+
+                $updatedRows += ShopeeSettlement::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                    ->where(fn ($q) => $q->whereNull('jl_number')->orWhere('jl_number', ''))
+                    ->update(['jl_number' => $jlNumber]);
+
+                if ($debet !== null) {
+                    $updatedRows += ShopeeSettlement::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                        ->whereNull('bruto')
+                        ->update(['bruto' => $debet]);
+                }
+
+                // Lengkapi juga cut_off_orders hanya jika di sana masih kosong
+                $coJl = CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                    ->where(fn ($q) => $q->whereNull('jl_number')->orWhere('jl_number', ''))
+                    ->update(['jl_number' => $jlNumber]);
+                if ($debet !== null) {
+                    CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                        ->whereNull('piutang_debet')
+                        ->update(['piutang_debet' => $debet]);
+                }
+                if ($giftJl !== null) {
+                    CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
+                        ->where(fn ($q) => $q->whereNull('gift_jl_number')->orWhere('gift_jl_number', ''))
+                        ->update(['gift_jl_number' => $giftJl]);
+                }
+                if ($coJl > 0) {
+                    $updatedCutOff = true;
+                }
+            }
+        });
+
+        if ($updatedCutOff) {
+            CutOffOrder::bumpCacheVersion();
+        }
+
+        return back()->with('success', 'Berhasil melengkapi No. JL & Bruto untuk ' . count($items) . ' pesanan yang sebelumnya kosong di Pelunasan SH.');
+    }
+
     public function exportForSheet(Request $request): JsonResponse
     {
         if (! $this->verifySyncToken($request)) {

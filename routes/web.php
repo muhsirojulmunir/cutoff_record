@@ -63,6 +63,8 @@ Route::middleware('auth')->group(function () {
     // Pelunasan SH Utama (PIC & Super Admin - Task Harian)
     Route::get('/pelunasan-sh', [\App\Http\Controllers\ShopeeSettlementController::class, 'index'])->name('pelunasan-sh.index');
     Route::post('/pelunasan-sh/import', [\App\Http\Controllers\ShopeeSettlementController::class, 'import'])->name('pelunasan-sh.import');
+    Route::post('/pelunasan-sh/piutang/preview', [\App\Http\Controllers\ShopeeSettlementController::class, 'previewPiutang'])->name('pelunasan-sh.piutang.preview');
+    Route::post('/pelunasan-sh/piutang/import', [\App\Http\Controllers\ShopeeSettlementController::class, 'importPiutang'])->name('pelunasan-sh.piutang.import');
     Route::post('/pelunasan-sh/sync-cutoff', [\App\Http\Controllers\ShopeeSettlementController::class, 'syncFromCutOff'])->name('pelunasan-sh.sync-cutoff');
     Route::put('/pelunasan-sh/{shopeeSettlement}', [\App\Http\Controllers\ShopeeSettlementController::class, 'update'])->name('pelunasan-sh.update');
 
