@@ -14,8 +14,8 @@ interface PiutangPreviewItem {
   new_gift_jl?: string | null;
   debet?: number | null;
   gift_debet?: number | null;
-  needs_jl: boolean;
-  needs_bruto: boolean;
+  jl_status: 'empty' | 'diff' | 'same';
+  bruto_status: 'empty' | 'diff' | 'same';
 }
 
 interface PiutangUnmatchedItem {
@@ -27,6 +27,7 @@ interface PiutangUnmatchedItem {
 interface PiutangPreviewData {
   total_excel: number;
   total_missing_sh: number;
+  total_mismatch: number;
   already_complete: number;
   total_matched: number;
   total_unmatched: number;
@@ -242,6 +243,7 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
         setPiutangPreview({
           total_excel: data.total_excel,
           total_missing_sh: data.total_missing_sh,
+          total_mismatch: data.total_mismatch || 0,
           already_complete: data.already_complete,
           total_matched: data.total_matched,
           total_unmatched: data.total_unmatched,
@@ -662,9 +664,9 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
           <div className="w-full max-w-4xl rounded-2xl bg-white shadow-xl border border-slate-200 flex flex-col max-h-[85vh]">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Preview Isi JL &amp; Bruto Kosong (Pelunasan SH)</h3>
+                <h3 className="text-sm font-bold text-slate-900">Preview Isi &amp; Koreksi JL / Bruto (Pelunasan SH)</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Kosong di Pelunasan SH: <strong>{piutangPreview.total_missing_sh}</strong> | Siap Diisi dari Excel: <strong className="text-emerald-700">{piutangPreview.total_matched}</strong> | Sudah Lengkap (Dilewati): <strong className="text-slate-700">{piutangPreview.already_complete}</strong> | Belum Ketemu: <strong className="text-rose-700">{piutangPreview.total_unmatched}</strong>
+                  Kosong/Kurang Sesuai: <strong className="text-emerald-700">{piutangPreview.total_matched}</strong> (Kurang sesuai: <strong className="text-amber-700">{piutangPreview.total_mismatch}</strong>) | Sudah Sama (Dilewati): <strong className="text-slate-700">{piutangPreview.already_complete}</strong> | Belum Ketemu: <strong className="text-rose-700">{piutangPreview.total_unmatched}</strong>
                 </p>
               </div>
               <button
@@ -710,40 +712,55 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {piutangPreview.matched.map((item) => (
-                      <tr key={item.order_number} className="bg-blue-50/30 hover:bg-blue-50">
-                        <td className="px-4 py-2 font-mono text-slate-500 whitespace-nowrap">{item.transaction_at}</td>
-                        <td className="px-4 py-2 font-mono font-semibold text-slate-800">{item.order_number}</td>
-                        <td className="px-4 py-2 font-mono">
-                          {item.needs_jl ? (
-                            <span className="font-bold text-blue-700">Kosong → {item.new_jl}</span>
-                          ) : (
-                            <span className="text-slate-500">Sudah ada: {item.current_jl}</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2 font-mono text-right">
-                          {item.needs_bruto ? (
-                            <span className="font-bold text-emerald-700">Kosong → {fmtNum(item.debet)}</span>
-                          ) : (
-                            <span className="text-slate-500">Sudah ada: {fmtNum(item.current_bruto)}</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2 font-mono text-slate-600">
-                          {item.new_gift_jl ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <span>{item.new_gift_jl}</span>
-                              <button
-                                type="button"
-                                onClick={() => handleSwapPiutangPair(item.order_number)}
-                                className="px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-[10px] font-sans font-semibold text-amber-800 hover:bg-amber-100"
-                              >
-                                Tukar
-                              </button>
-                            </span>
-                          ) : '—'}
-                        </td>
-                      </tr>
-                    ))}
+                    {piutangPreview.matched.map((item) => {
+                      const hasDiff = item.jl_status === 'diff' || item.bruto_status === 'diff';
+                      return (
+                        <tr key={item.order_number} className={hasDiff ? 'bg-amber-50/60 hover:bg-amber-50' : 'bg-blue-50/30 hover:bg-blue-50'}>
+                          <td className="px-4 py-2 font-mono text-slate-500 whitespace-nowrap">{item.transaction_at}</td>
+                          <td className="px-4 py-2 font-mono font-semibold text-slate-800">{item.order_number}</td>
+                          <td className="px-4 py-2 font-mono">
+                            {item.jl_status === 'empty' && (
+                              <span className="font-bold text-blue-700">Kosong → {item.new_jl}</span>
+                            )}
+                            {item.jl_status === 'diff' && (
+                              <span className="font-bold text-amber-800">
+                                Kurang Sesuai: {item.current_jl} → {item.new_jl}
+                              </span>
+                            )}
+                            {item.jl_status === 'same' && (
+                              <span className="text-slate-500">Sudah sesuai: {item.current_jl}</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2 font-mono text-right">
+                            {item.bruto_status === 'empty' && (
+                              <span className="font-bold text-emerald-700">Kosong → {fmtNum(item.debet)}</span>
+                            )}
+                            {item.bruto_status === 'diff' && (
+                              <span className="font-bold text-amber-800">
+                                Beda: {fmtNum(item.current_bruto)} → {fmtNum(item.debet)}
+                              </span>
+                            )}
+                            {item.bruto_status === 'same' && (
+                              <span className="text-slate-500">Sudah sesuai: {fmtNum(item.current_bruto)}</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2 font-mono text-slate-600">
+                            {item.new_gift_jl ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span>{item.new_gift_jl}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSwapPiutangPair(item.order_number)}
+                                  className="px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-[10px] font-sans font-semibold text-amber-800 hover:bg-amber-100"
+                                >
+                                  Tukar
+                                </button>
+                              </span>
+                            ) : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {piutangPreview.matched.length === 0 && (
                       <tr>
                         <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
@@ -805,7 +822,7 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
                 disabled={savingPiutang || piutangPreview.matched.length === 0}
                 className="px-4 py-2 rounded-xl bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-50"
               >
-                {savingPiutang ? 'Menyimpan...' : `Isi JL & Bruto Kosong (${piutangPreview.matched.length})`}
+                {savingPiutang ? 'Menyimpan...' : `Simpan Isi / Koreksi (${piutangPreview.matched.length})`}
               </button>
             </div>
           </div>
