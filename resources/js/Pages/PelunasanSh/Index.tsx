@@ -1,5 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { Fragment, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import AppLayout from '../../Layouts/AppLayout';
 import { PageProps } from '../../Types';
@@ -606,7 +607,7 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
       </div>
 
       {/* Modal Edit Deskripsi / Bruto Revisi */}
-      {editingRow && (
+      {editingRow && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[9999] bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => !savingEdit && setEditingRow(null)}
@@ -656,11 +657,12 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
       {/* Modal Preview Import No. JL & Bruto (Kartu Piutang) */}
-      {piutangPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+      {piutangPreview && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
           <div className="w-full max-w-4xl rounded-2xl bg-white shadow-xl border border-slate-200 flex flex-col max-h-[85vh]">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
@@ -826,7 +828,8 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </AppLayout>
   );
