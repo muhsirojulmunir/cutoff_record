@@ -235,13 +235,16 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
           alert(data?.message || 'Gagal mencocokkan Kartu Piutang dengan data ERP.');
           return;
         }
+        const sortedMatched: PiutangPreviewItem[] = [...(data.matched || [])].sort(
+          (a, b) => Number(b.is_changed) - Number(a.is_changed)
+        );
         setPreviewTab('matched');
         setPiutangPreview({
           total_excel: data.total_excel,
           total_matched: data.total_matched,
           total_unmatched: data.total_unmatched,
           total_changed: data.total_changed,
-          matched: data.matched || [],
+          matched: sortedMatched,
           unmatched: data.unmatched || [],
           skipped: parsed.skippedRows,
         });
@@ -272,12 +275,14 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
   }
 
   function handleConfirmPiutang() {
-    if (!piutangPreview || piutangPreview.matched.length === 0) return;
+    if (!piutangPreview) return;
+    const toSave = piutangPreview.matched.filter((m) => m.is_changed);
+    if (toSave.length === 0) return;
     setSavingPiutang(true);
     router.post(
       '/cut-off-orders/import-jl',
       {
-        items: piutangPreview.matched.map((m) => ({
+        items: toSave.map((m) => ({
           order_number: m.order_number,
           jl_number: m.new_jl,
           debet: m.debet ?? null,
@@ -699,6 +704,7 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
                   <thead className="sticky top-0 bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-2">No. Pesanan</th>
+                      <th className="px-4 py-2">Status</th>
                       <th className="px-4 py-2">JL Sebelumnya</th>
                       <th className="px-4 py-2">JL Utama Baru</th>
                       <th className="px-4 py-2 text-right">Debet (Bruto)</th>
@@ -707,8 +713,13 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {piutangPreview.matched.map((item) => (
-                      <tr key={item.order_number} className="hover:bg-slate-50">
+                      <tr key={item.order_number} className={item.is_changed ? 'bg-blue-50/40 hover:bg-blue-50' : 'hover:bg-slate-50 opacity-75'}>
                         <td className="px-4 py-2 font-mono font-semibold text-slate-800">{item.order_number}</td>
+                        <td className="px-4 py-2">
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${item.is_changed ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'}`}>
+                            {item.is_changed ? 'Baru / Update' : 'Sudah Sama'}
+                          </span>
+                        </td>
                         <td className="px-4 py-2 font-mono text-slate-500">{item.current_jl || '—'}</td>
                         <td className="px-4 py-2 font-mono font-bold text-blue-700">{item.new_jl}</td>
                         <td className="px-4 py-2 font-mono text-right text-slate-800">{fmtNum(item.debet)}</td>
@@ -730,7 +741,7 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
                     ))}
                     {piutangPreview.matched.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                           Tidak ada nomor pesanan yang cocok dengan database ERP / Pelunasan SH.
                         </td>
                       </tr>
@@ -787,10 +798,14 @@ export default function PelunasanShIndex({ settlements, summary, filters }: Prop
               <button
                 type="button"
                 onClick={handleConfirmPiutang}
-                disabled={savingPiutang || piutangPreview.matched.length === 0}
+                disabled={savingPiutang || piutangPreview.total_changed === 0}
                 className="px-4 py-2 rounded-xl bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-50"
               >
-                {savingPiutang ? 'Menyimpan...' : `Simpan JL & Bruto (${piutangPreview.matched.length})`}
+                {savingPiutang
+                  ? 'Menyimpan...'
+                  : piutangPreview.total_changed > 0
+                    ? `Simpan Baru/Update (${piutangPreview.total_changed})`
+                    : 'Semua Sudah Sama (0 Perubahan)'}
               </button>
             </div>
           </div>

@@ -1195,7 +1195,7 @@ XML;
         if (! empty($orderNumbersUpper)) {
             $dbOrders = CutOffOrder::query()
                 ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $orderNumbersUpper)
-                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'jl_number', 'gift_jl_number', 'gift_enabled', 'order_status'])
+                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'jl_number', 'gift_jl_number', 'piutang_debet', 'gift_enabled', 'order_status'])
                 ->keyBy(fn ($o) => strtoupper(trim((string) $o->order_number)));
 
             \App\Models\ShopeeSettlement::ensureSchema();
@@ -1218,11 +1218,23 @@ XML;
                 : null;
             $debetVal = isset($item['debet']) && $item['debet'] !== null ? (float) $item['debet'] : null;
 
+            $st = $settlementOrders[$orderKey] ?? null;
+            $stNeedsUpdate = false;
+            if ($st) {
+                $stJl = $st->jl_number !== null ? trim((string) $st->jl_number) : null;
+                $stBruto = $st->bruto !== null ? (float) $st->bruto : null;
+                $stNeedsUpdate = ($stJl !== $newJl) || ($debetVal !== null && $stBruto !== $debetVal);
+            }
+
             if (isset($dbOrders[$orderKey])) {
                 $db = $dbOrders[$orderKey];
                 $currentJl = $db->jl_number !== null ? trim((string) $db->jl_number) : null;
                 $currentGiftJl = $db->gift_jl_number !== null ? trim((string) $db->gift_jl_number) : null;
-                $isChanged = ($currentJl !== $newJl) || ($newGiftJl !== null && $currentGiftJl !== $newGiftJl);
+                $currentDebet = $db->piutang_debet !== null ? (float) $db->piutang_debet : null;
+                $isChanged = ($currentJl !== $newJl)
+                    || ($newGiftJl !== null && $currentGiftJl !== $newGiftJl)
+                    || ($debetVal !== null && $currentDebet !== $debetVal)
+                    || $stNeedsUpdate;
                 if ($isChanged) {
                     $totalChanged++;
                 }

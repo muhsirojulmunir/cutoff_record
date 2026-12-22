@@ -110,7 +110,7 @@
     "name": "xlsx"
   },
   "resources/css/app.css": {
-    "file": "assets/app-D9cKHA0m.css",
+    "file": "assets/app-On3pvt8Y.css",
     "name": "app",
     "names": [
       "app.css"
@@ -202,7 +202,7 @@
     ]
   },
   "resources/js/Pages/PelunasanSh/Index.tsx": {
-    "file": "assets/Index-Z-8UfJJ4.js",
+    "file": "assets/Index-BinOYDRM.js",
     "name": "Index",
     "src": "resources/js/Pages/PelunasanSh/Index.tsx",
     "isDynamicEntry": true,
@@ -389,7 +389,7 @@
     ]
   },
   "resources/js/app.tsx": {
-    "file": "assets/app-DD9Bx1oy.js",
+    "file": "assets/app-CNcsHnhC.js",
     "name": "app",
     "src": "resources/js/app.tsx",
     "isEntry": true,
