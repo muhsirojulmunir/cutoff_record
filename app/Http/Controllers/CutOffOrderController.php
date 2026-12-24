@@ -1613,9 +1613,12 @@ XML;
                                 $giftRow[$moneyCol] = '0';
                             }
                         }
-                        // Total Harga Produk diisi '0' (sesuai format Export_Gift_SHOPEE_2026-12-24.xls)
+                        // Khusus baris Gift: Total Harga Produk = '50.000' dan Voucher Ditanggung Penjual = '50.000'
                         if (array_key_exists(20, $giftRow)) {
-                            $giftRow[20] = '0';
+                            $giftRow[20] = '50.000';
+                        }
+                        if (array_key_exists(27, $giftRow)) {
+                            $giftRow[27] = '50.000';
                         }
                         if (array_key_exists(24, $giftRow) && trim((string) $giftRow[24]) === '') {
                             $giftRow[24] = '0 gr';
@@ -1642,9 +1645,12 @@ XML;
                                 $giftRow[$moneyCol] = 0;
                             }
                         }
-                        // SKU Subtotal After Discount (setara Total Harga Produk) diisi 0 untuk baris gift
+                        // Khusus baris Gift: SKU Seller Discount (14) & SKU Subtotal After Discount (15) diisi 50.000
+                        if (array_key_exists(14, $giftRow)) {
+                            $giftRow[14] = 50000;
+                        }
                         if (array_key_exists(15, $giftRow)) {
-                            $giftRow[15] = 0;
+                            $giftRow[15] = 50000;
                         }
                     }
 
