@@ -1450,10 +1450,29 @@ XML;
                     if (CutOffOrder::isCancelledStatus($order->order_status ?? null)) {
                         continue;
                     }
-                    $order->update([
+                    $updateData = [
                         'gift_enabled' => true,
                         'gift_name'    => $giftName,
-                    ]);
+                    ];
+                    // Jika pesanan layak > 1 gift (misal beli 2 pcs sepatu sekolah >= 290rb) dan gift_items belum diisi,
+                    // otomatis siapkan slot sebanyak jumlah gift yang layak agar langsung turun 2 baris saat Export Gift.
+                    $existingGiftItems = is_array($order->gift_items) ? $order->gift_items : [];
+                    if (count($existingGiftItems) === 0) {
+                        $eligibleCount = max(1, $order->eligibleGiftCount());
+                        if ($eligibleCount > 1) {
+                            $slots = [];
+                            for ($s = 0; $s < $eligibleCount; $s++) {
+                                $slots[] = [
+                                    'name'    => $giftName,
+                                    'sku'     => '',
+                                    'variant' => $giftName,
+                                    'qty'     => 1,
+                                ];
+                            }
+                            $updateData['gift_items'] = $slots;
+                        }
+                    }
+                    $order->update($updateData);
                 } else {
                     $order->update([
                         'gift_enabled'   => false,

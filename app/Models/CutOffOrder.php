@@ -128,6 +128,74 @@ class CutOffOrder extends Model
     }
 
     /**
+     * Hitung jumlah jatah Gift yang layak untuk pesanan ini (sepatu sekolah ukuran 30-37, kelipatan Rp 145.000, mulai 16 Des 2026).
+     */
+    public function eligibleGiftCount(): int
+    {
+        if (self::isCancelledStatus($this->order_status ?? null)) {
+            return 0;
+        }
+        $estNet = (float) ($this->est_net_income ?? 0);
+        if ($estNet < 145000) {
+            return 0;
+        }
+        $maxByIncome = (int) floor($estNet / 145000);
+        if ($maxByIncome < 1) {
+            return 0;
+        }
+
+        $isSchoolShoe = static fn (string $text): bool => (bool) preg_match('/\b(sekolah|school)\b/i', $text);
+        $extractSize = static function (?string $sku, ?string $variation): ?int {
+            $s = trim((string) $sku);
+            if ($s !== '' && preg_match('/[-_\s](\d{2})(?:_|$)/', $s, $m)) {
+                $sz = (int) $m[1];
+                if ($sz >= 18 && $sz <= 47) {
+                    return $sz;
+                }
+            }
+            $v = trim((string) $variation);
+            if ($v !== '' && preg_match_all('/(?:^|[,\s\-_\/])(\d{2})(?=$|[\s,(cmCM])/', $v, $ms)) {
+                foreach ($ms[1] as $rawSz) {
+                    $sz = (int) $rawSz;
+                    if ($sz >= 18 && $sz <= 47) {
+                        return $sz;
+                    }
+                }
+            }
+            return null;
+        };
+
+        $eligibleQty = 0;
+        $items = $this->financial_breakdown['items'] ?? null;
+        if (is_array($items) && count($items) > 0) {
+            foreach ($items as $item) {
+                $title = trim((string) ($item['name'] ?? '')) . ' ' . trim((string) ($this->product_name ?? '')) . ' ' . trim((string) ($item['variation'] ?? ''));
+                if (! $isSchoolShoe($title)) {
+                    continue;
+                }
+                $sz = $extractSize($item['sku'] ?? null, $item['variation'] ?? null);
+                if ($sz !== null && $sz >= 30 && $sz <= 37) {
+                    $eligibleQty += max(1, (int) ($item['qty'] ?? 1));
+                }
+            }
+        } else {
+            $title = trim((string) ($this->product_name ?? '')) . ' ' . trim((string) ($this->variation_name ?? ''));
+            if ($isSchoolShoe($title)) {
+                $sz = $extractSize($this->sku_utama, $this->variation_name);
+                if ($sz !== null && $sz >= 30 && $sz <= 37) {
+                    $eligibleQty = max(1, (int) ($this->qty ?? 1));
+                }
+            }
+        }
+
+        if ($eligibleQty < 1) {
+            return 0;
+        }
+
+        return min($eligibleQty, $maxByIncome);
+    }
+
+    /**
      * Susun rincian perhitungan Est. Bersih pesanan (multi-produk maupun tunggal).
      * Voucher ditanggung penjual dibagi rata per produk: (Subtotal - Voucher/N) x 79%.
      */

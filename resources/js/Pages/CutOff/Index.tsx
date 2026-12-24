@@ -359,31 +359,50 @@ function extractShoeSize(sku?: string | null, variation?: string | null): number
   return null;
 }
 
-function isOrderEligibleForGiftBadge(
+function getEligibleGiftCount(
   order: CutOffOrder,
   displayDate: string | null | undefined,
   isCancelled: boolean
-): boolean {
-  if (isCancelled || order.gift_enabled) return false;
-  if (!isEligibleGiftDate(displayDate)) return false;
-  if (Number(order.est_net_income ?? 0) < 145000) return false;
+): number {
+  if (isCancelled) return 0;
+  if (!isEligibleGiftDate(displayDate)) return 0;
+  const estNet = Number(order.est_net_income ?? 0);
+  if (estNet < 145000) return 0;
+  const maxByIncome = Math.floor(estNet / 145000);
+  if (maxByIncome < 1) return 0;
 
   const isSchoolShoe = (text: string) => /\b(sekolah|school)\b/i.test(text);
   const items = order.financial_breakdown?.items;
+  let eligibleQty = 0;
 
   if (Array.isArray(items) && items.length > 0) {
-    return items.some((item) => {
+    for (const item of items) {
       const title = `${item.name ?? ''} ${order.product_name ?? ''} ${item.variation ?? ''}`;
-      if (!isSchoolShoe(title)) return false;
+      if (!isSchoolShoe(title)) continue;
       const sz = extractShoeSize(item.sku, item.variation);
-      return sz !== null && sz >= 30 && sz <= 37;
-    });
+      if (sz !== null && sz >= 30 && sz <= 37) {
+        eligibleQty += Math.max(1, Number(item.qty ?? 1));
+      }
+    }
+  } else {
+    const title = `${order.product_name ?? ''} ${order.variation_name ?? ''}`;
+    if (isSchoolShoe(title)) {
+      const sz = extractShoeSize(order.sku_utama, order.variation_name);
+      if (sz !== null && sz >= 30 && sz <= 37) {
+        eligibleQty = Math.max(1, Number(order.qty ?? 1));
+      }
+    }
   }
 
-  const title = `${order.product_name ?? ''} ${order.variation_name ?? ''}`;
-  if (!isSchoolShoe(title)) return false;
-  const sz = extractShoeSize(order.sku_utama, order.variation_name);
-  return sz !== null && sz >= 30 && sz <= 37;
+  return eligibleQty > 0 ? Math.min(eligibleQty, maxByIncome) : 0;
+}
+
+function getOrderGiftTotalQty(order: CutOffOrder): number {
+  if (!order.gift_enabled) return 0;
+  if (order.gift_items && order.gift_items.length > 0) {
+    return order.gift_items.reduce((sum, g) => sum + Math.max(1, Number(g.qty ?? 1)), 0);
+  }
+  return 1;
 }
 
 function getDailyDividerLabel(
@@ -1848,7 +1867,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           const isZeroPriceRow =
             priceCols.length > 0 &&
             priceCols.every((cIdx) => Math.abs(parseExcelMoney(row[cIdx])) < 0.01);
-          const isNamedGiftRow = /\b(virgo|r\.virgo|gift)\b/i.test(`${skuVal} ${prodVal} ${varVal}`);
+          const isNamedGiftRow = /\b(virgo|r\.virgo|vierra|r\.vierra|gift)\b/i.test(`${skuVal} ${prodVal} ${varVal}`);
 
           if (!isZeroPriceRow && !isNamedGiftRow) continue;
           if (!skuVal && !prodVal && !varVal) continue;
@@ -2811,31 +2830,48 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                           )}
                         </div>
                       )}
-                      {order.gift_enabled ? (
-                        <div className="pt-1 flex flex-col gap-1 text-[10px]">
-                          {(order.gift_items && order.gift_items.length > 0
-                            ? order.gift_items
-                            : [{ name: order.gift_name || 'VIRGO', sku: order.gift_sku || '', variant: order.gift_variant || order.gift_name || 'VIRGO', qty: 1 }]
-                          ).map((g, gIdx, arr) => (
-                            <div key={gIdx} className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 font-bold text-emerald-900">
-                                {arr.length > 1 ? `GIFT ${gIdx + 1}: ` : 'GIFT: '}
-                                {g.variant || g.name || 'VIRGO'}
-                                {g.qty > 1 ? ` (x${g.qty})` : ''}
-                              </span>
-                              <span className="font-mono text-emerald-800">
-                                {g.sku ? g.sku : 'SKU belum diisi'}
+                      {(() => {
+                        const eligibleGiftCount = getEligibleGiftCount(order, displayDate, isCancelled);
+                        const filledGiftQty = getOrderGiftTotalQty(order);
+                        if (order.gift_enabled) {
+                          return (
+                            <div className="pt-1 flex flex-col gap-1 text-[10px]">
+                              {eligibleGiftCount > 1 && filledGiftQty < eligibleGiftCount && (
+                                <span className="inline-flex items-center self-start px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 font-bold text-amber-800">
+                                  Jatah {eligibleGiftCount} Gift (baru terisi {filledGiftQty})
+                                </span>
+                              )}
+                              {(order.gift_items && order.gift_items.length > 0
+                                ? order.gift_items
+                                : [{ name: order.gift_name || 'VIRGO', sku: order.gift_sku || '', variant: order.gift_variant || order.gift_name || 'VIRGO', qty: 1 }]
+                              ).map((g, gIdx, arr) => (
+                                <div key={gIdx} className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 font-bold text-emerald-900">
+                                    {arr.length > 1 ? `GIFT ${gIdx + 1}: ` : 'GIFT: '}
+                                    {g.variant || g.name || 'VIRGO'}
+                                    {g.qty > 1 ? ` (x${g.qty})` : ''}
+                                  </span>
+                                  <span className="font-mono text-emerald-800">
+                                    {g.sku ? g.sku : 'SKU belum diisi'}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        }
+                        if (eligibleGiftCount > 0) {
+                          return (
+                            <div className="pt-1">
+                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${eligibleGiftCount > 1 ? 'bg-amber-100 border-amber-300 text-amber-900 font-bold' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+                                {eligibleGiftCount > 1
+                                  ? `Layak ${eligibleGiftCount} Gift (≥ Rp ${(eligibleGiftCount * 145).toLocaleString('id-ID')}rb)`
+                                  : 'Layak Gift (≥ Rp 145rb)'}
                               </span>
                             </div>
-                          ))}
-                        </div>
-                      ) : isOrderEligibleForGiftBadge(order, displayDate, isCancelled) ? (
-                        <div className="pt-1">
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
-                            Layak Gift (≥ Rp 145rb)
-                          </span>
-                        </div>
-                      ) : null}
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
 
                     {/* Financial + Action Row */}
@@ -3311,38 +3347,60 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                             </>
                           )}
 
-                          {/* Status Gift / Indikator Layak Gift (>= Rp 145.000) */}
-                          {order.gift_enabled ? (
-                            <div className="mt-1.5 pt-1.5 border-t border-dashed border-emerald-200 flex flex-col gap-1">
-                              {(order.gift_items && order.gift_items.length > 0
-                                ? order.gift_items
-                                : [{ name: order.gift_name || 'VIRGO', sku: order.gift_sku || '', variant: order.gift_variant || order.gift_name || 'VIRGO', qty: 1 }]
-                              ).map((g, gIdx, arr) => (
-                                <div key={gIdx} className="flex flex-col gap-0.5">
-                                  <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
-                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3 shrink-0">
-                                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H5.25a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V21m-8.625-9.75h18c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125h-18c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
-                                    </svg>
-                                    {arr.length > 1 ? `GIFT ${gIdx + 1}: ` : 'GIFT: '}
-                                    {g.variant || g.name || 'VIRGO'}
-                                    {g.qty > 1 ? ` (QTY: ${g.qty})` : ''}
-                                  </span>
-                                  <span
-                                    className={`font-mono text-[10px] truncate select-all ${g.sku ? 'text-emerald-800 font-semibold' : 'text-amber-700'}`}
-                                    title={g.sku || 'Belum diisi SKU Gift via Import Gift'}
-                                  >
-                                    {g.sku ? g.sku : 'SKU gift belum diisi'}
+                          {/* Status Gift / Indikator Layak Gift (>= Rp 145.000, termasuk kelipatan 2+ Gift) */}
+                          {(() => {
+                            const eligibleGiftCount = getEligibleGiftCount(order, displayDate, isCancelled);
+                            const filledGiftQty = getOrderGiftTotalQty(order);
+                            if (order.gift_enabled) {
+                              return (
+                                <div className="mt-1.5 pt-1.5 border-t border-dashed border-emerald-200 flex flex-col gap-1">
+                                  {eligibleGiftCount > 1 && filledGiftQty < eligibleGiftCount && (
+                                    <span className="inline-flex items-center self-start px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[10px] font-bold text-amber-900">
+                                      Jatah {eligibleGiftCount} Gift (baru terisi {filledGiftQty})
+                                    </span>
+                                  )}
+                                  {filledGiftQty > 1 && (
+                                    <span className="inline-flex items-center self-start px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                                      Dapat {filledGiftQty} Gift
+                                    </span>
+                                  )}
+                                  {(order.gift_items && order.gift_items.length > 0
+                                    ? order.gift_items
+                                    : [{ name: order.gift_name || 'VIRGO', sku: order.gift_sku || '', variant: order.gift_variant || order.gift_name || 'VIRGO', qty: 1 }]
+                                  ).map((g, gIdx, arr) => (
+                                    <div key={gIdx} className="flex flex-col gap-0.5">
+                                      <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
+                                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3 shrink-0">
+                                          <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H5.25a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V21m-8.625-9.75h18c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125h-18c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
+                                        </svg>
+                                        {arr.length > 1 ? `GIFT ${gIdx + 1}: ` : 'GIFT: '}
+                                        {g.variant || g.name || 'VIRGO'}
+                                        {g.qty > 1 ? ` (QTY: ${g.qty})` : ''}
+                                      </span>
+                                      <span
+                                        className={`font-mono text-[10px] truncate select-all ${g.sku ? 'text-emerald-800 font-semibold' : 'text-amber-700'}`}
+                                        title={g.sku || 'Belum diisi SKU Gift via Import Gift'}
+                                      >
+                                        {g.sku ? g.sku : 'SKU gift belum diisi'}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            }
+                            if (eligibleGiftCount > 0) {
+                              return (
+                                <div className="mt-1">
+                                  <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] ${eligibleGiftCount > 1 ? 'bg-amber-100 border-amber-300 font-bold text-amber-900' : 'bg-amber-50 border-amber-200 font-semibold text-amber-800'}`}>
+                                    {eligibleGiftCount > 1
+                                      ? `Layak ${eligibleGiftCount} Gift (≥ ${(eligibleGiftCount * 145).toLocaleString('id-ID')}rb)`
+                                      : 'Layak Gift (≥ 145rb)'}
                                   </span>
                                 </div>
-                              ))}
-                            </div>
-                          ) : isOrderEligibleForGiftBadge(order, displayDate, isCancelled) ? (
-                            <div className="mt-1">
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
-                                Layak Gift (≥ 145rb)
-                              </span>
-                            </div>
-                          ) : null}
+                              );
+                            }
+                            return null;
+                          })()}
                         </td>
 
                         {/* SKU Pengganti */}
