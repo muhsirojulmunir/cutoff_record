@@ -1974,8 +1974,10 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           setGiftImportFile(null);
           setIsSubmittingGift(false);
         },
-        onError: () => {
+        onError: (errors) => {
           setIsSubmittingGift(false);
+          const firstErr = Object.values(errors || {})[0];
+          alert(typeof firstErr === 'string' && firstErr ? `Gagal menyimpan Gift: ${firstErr}` : 'Gagal menyimpan Import Gift. Periksa format kolom Excel atau coba lagi.');
         },
       }
     );

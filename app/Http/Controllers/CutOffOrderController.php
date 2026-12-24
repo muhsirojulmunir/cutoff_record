@@ -1613,9 +1613,9 @@ XML;
                                 $giftRow[$moneyCol] = '0';
                             }
                         }
-                        // Total Harga Produk diisi '50.000' (format ribuan persis export Shopee reguler)
+                        // Total Harga Produk diisi '0' (sesuai format Export_Gift_SHOPEE_2026-12-24.xls)
                         if (array_key_exists(20, $giftRow)) {
-                            $giftRow[20] = '50.000';
+                            $giftRow[20] = '0';
                         }
                         if (array_key_exists(24, $giftRow) && trim((string) $giftRow[24]) === '') {
                             $giftRow[24] = '0 gr';
@@ -1642,9 +1642,9 @@ XML;
                                 $giftRow[$moneyCol] = 0;
                             }
                         }
-                        // SKU Subtotal After Discount (setara Total Harga Produk) diisi 50.000 untuk SO/DO internal
+                        // SKU Subtotal After Discount (setara Total Harga Produk) diisi 0 untuk baris gift
                         if (array_key_exists(15, $giftRow)) {
-                            $giftRow[15] = 50000;
+                            $giftRow[15] = 0;
                         }
                     }
 
@@ -1690,13 +1690,13 @@ XML;
         $validated = $request->validate([
             'items'                       => ['required', 'array', 'min:1'],
             'items.*.order_number'        => ['required', 'string'],
-            'items.*.gift_name'           => ['nullable', 'string', 'max:120'],
-            'items.*.gift_sku'            => ['nullable', 'string', 'max:150'],
-            'items.*.gift_variant'        => ['nullable', 'string', 'max:200'],
+            'items.*.gift_name'           => ['nullable', 'string', 'max:255'],
+            'items.*.gift_sku'            => ['nullable', 'string', 'max:200'],
+            'items.*.gift_variant'        => ['nullable', 'string', 'max:255'],
             'items.*.gift_items'          => ['nullable', 'array'],
-            'items.*.gift_items.*.name'   => ['nullable', 'string', 'max:120'],
-            'items.*.gift_items.*.sku'    => ['nullable', 'string', 'max:150'],
-            'items.*.gift_items.*.variant'=> ['nullable', 'string', 'max:200'],
+            'items.*.gift_items.*.name'   => ['nullable', 'string', 'max:255'],
+            'items.*.gift_items.*.sku'    => ['nullable', 'string', 'max:200'],
+            'items.*.gift_items.*.variant'=> ['nullable', 'string', 'max:255'],
             'items.*.gift_items.*.qty'    => ['nullable', 'integer', 'min:1'],
         ]);
 
@@ -1824,13 +1824,13 @@ XML;
         $validated = $request->validate([
             'items'                       => ['required', 'array', 'min:1'],
             'items.*.order_number'        => ['required', 'string'],
-            'items.*.gift_name'           => ['nullable', 'string', 'max:120'],
-            'items.*.gift_sku'            => ['nullable', 'string', 'max:150'],
-            'items.*.gift_variant'        => ['nullable', 'string', 'max:200'],
+            'items.*.gift_name'           => ['nullable', 'string', 'max:255'],
+            'items.*.gift_sku'            => ['nullable', 'string', 'max:200'],
+            'items.*.gift_variant'        => ['nullable', 'string', 'max:255'],
             'items.*.gift_items'          => ['nullable', 'array'],
-            'items.*.gift_items.*.name'   => ['nullable', 'string', 'max:120'],
-            'items.*.gift_items.*.sku'    => ['nullable', 'string', 'max:150'],
-            'items.*.gift_items.*.variant'=> ['nullable', 'string', 'max:200'],
+            'items.*.gift_items.*.name'   => ['nullable', 'string', 'max:255'],
+            'items.*.gift_items.*.sku'    => ['nullable', 'string', 'max:200'],
+            'items.*.gift_items.*.variant'=> ['nullable', 'string', 'max:255'],
             'items.*.gift_items.*.qty'    => ['nullable', 'integer', 'min:1'],
         ]);
 
@@ -1864,14 +1864,18 @@ XML;
                 }
 
                 $first = $normalizedGifts[0];
+                $updatePayload = [
+                    'gift_enabled' => true,
+                    'gift_name'    => mb_substr($first['name'], 0, 120),
+                    'gift_sku'     => $first['sku'] !== '' ? mb_substr($first['sku'], 0, 150) : null,
+                    'gift_variant' => mb_substr($first['variant'], 0, 200),
+                ];
+                if (Schema::hasColumn('cut_off_orders', 'gift_items')) {
+                    $updatePayload['gift_items'] = json_encode($normalizedGifts);
+                }
+
                 $affected = CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
-                    ->update([
-                        'gift_enabled' => true,
-                        'gift_name'    => $first['name'],
-                        'gift_sku'     => $first['sku'] !== '' ? $first['sku'] : null,
-                        'gift_variant' => $first['variant'],
-                        'gift_items'   => json_encode($normalizedGifts),
-                    ]);
+                    ->update($updatePayload);
 
                 $updatedCount += $affected;
             }
