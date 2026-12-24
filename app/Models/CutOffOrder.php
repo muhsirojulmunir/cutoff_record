@@ -32,6 +32,7 @@ class CutOffOrder extends Model
         'gift_name',
         'gift_sku',
         'gift_variant',
+        'gift_items',
         'gift_jl_number',
         'buyer_username',
         'shipping_courier',
@@ -70,6 +71,7 @@ class CutOffOrder extends Model
             'processed_at'           => 'datetime:Y-m-d H:i:s',
             'ship_by_date'           => 'datetime:Y-m-d H:i:s',
             'gift_enabled'           => 'boolean',
+            'gift_items'             => 'array',
             'qty'                    => 'integer',
             'recheck_qty'            => 'integer',
             'est_net_income'         => 'decimal:2',
@@ -78,6 +80,51 @@ class CutOffOrder extends Model
             'management_resolved_at' => 'datetime:Y-m-d H:i:s',
             'financial_breakdown'    => 'array',
         ];
+    }
+
+    /**
+     * Kembalikan daftar gift terstruktur (mendukung multi-gift via gift_items maupun legacy 1 gift).
+     *
+     * @return array<int, array{name: string, sku: string, variant: string, qty: int}>
+     */
+    public function resolvedGiftItems(): array
+    {
+        if (! $this->gift_enabled) {
+            return [];
+        }
+
+        if (is_array($this->gift_items) && count($this->gift_items) > 0) {
+            $result = [];
+            foreach ($this->gift_items as $raw) {
+                if (! is_array($raw)) {
+                    continue;
+                }
+                $name = trim((string) ($raw['name'] ?? $raw['gift_name'] ?? 'VIRGO')) ?: 'VIRGO';
+                $sku = trim((string) ($raw['sku'] ?? $raw['gift_sku'] ?? ''));
+                $variant = trim((string) ($raw['variant'] ?? $raw['gift_variant'] ?? $name)) ?: $name;
+                $qty = max(1, (int) ($raw['qty'] ?? 1));
+                $result[] = [
+                    'name'    => $name,
+                    'sku'     => $sku,
+                    'variant' => $variant,
+                    'qty'     => $qty,
+                ];
+            }
+            if (count($result) > 0) {
+                return $result;
+            }
+        }
+
+        $name = trim((string) ($this->gift_name ?: 'VIRGO'));
+        $sku = trim((string) ($this->gift_sku ?? ''));
+        $variant = trim((string) ($this->gift_variant ?: $name));
+
+        return [[
+            'name'    => $name,
+            'sku'     => $sku,
+            'variant' => $variant,
+            'qty'     => 1,
+        ]];
     }
 
     /**

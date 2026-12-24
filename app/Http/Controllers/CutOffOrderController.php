@@ -1383,6 +1383,7 @@ XML;
         if (
             Schema::hasColumn('cut_off_orders', 'gift_enabled')
             && Schema::hasColumn('cut_off_orders', 'gift_jl_number')
+            && Schema::hasColumn('cut_off_orders', 'gift_items')
         ) {
             return;
         }
@@ -1400,6 +1401,9 @@ XML;
                 }
                 if (! Schema::hasColumn('cut_off_orders', 'gift_variant')) {
                     $table->string('gift_variant', 200)->nullable();
+                }
+                if (! Schema::hasColumn('cut_off_orders', 'gift_items')) {
+                    $table->json('gift_items')->nullable();
                 }
                 if (! Schema::hasColumn('cut_off_orders', 'gift_jl_number')) {
                     $table->string('gift_jl_number', 100)->nullable()->index();
@@ -1456,6 +1460,7 @@ XML;
                         'gift_name'      => null,
                         'gift_sku'       => null,
                         'gift_variant'   => null,
+                        'gift_items'     => null,
                         'gift_jl_number' => null,
                     ]);
                 }
@@ -1568,62 +1573,65 @@ XML;
             $co = $cutOffByOrderNo->get($ordKey);
             if ($co && $co->gift_enabled && ! CutOffOrder::isCancelledStatus($co->order_status ?? null)) {
                 $templateRow = $orderRows[count($orderRows) - 1];
-                $giftName = trim((string) ($co->gift_name ?: 'VIRGO'));
-                $giftSku = trim((string) ($co->gift_sku ?: $giftName));
-                $giftVariant = trim((string) ($co->gift_variant ?: $giftName));
+                foreach ($co->resolvedGiftItems() as $gItem) {
+                    $giftName = $gItem['name'];
+                    $giftSku = $gItem['sku'] !== '' ? $gItem['sku'] : $giftName;
+                    $giftVariant = $gItem['variant'] !== '' ? $gItem['variant'] : $giftName;
+                    $giftQty = max(1, (int) ($gItem['qty'] ?? 1));
 
-                $giftRow = $templateRow;
-                if ($platform === 'shopee') {
-                    // Kolom Shopee (49 kolom): samakan persis tipe string & format ribuan seperti ShopeeOrderController::exportData
-                    // agar sistem SO/DO internal (Delphi) tidak error "'' is not a valid floating point value"
-                    $giftRow[12] = '';           // SKU Induk
-                    $giftRow[13] = $giftName;    // Nama Produk
-                    $giftRow[14] = $giftSku;     // Nomor Referensi SKU
-                    $giftRow[15] = $giftVariant; // Nama Variasi
-                    $giftRow[18] = '1';          // Jumlah
-                    $giftRow[19] = '0';          // Returned quantity
-                    foreach ([16, 17, 20, 21, 22, 23, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39] as $moneyCol) {
-                        if (array_key_exists($moneyCol, $giftRow)) {
-                            $giftRow[$moneyCol] = '0';
+                    $giftRow = $templateRow;
+                    if ($platform === 'shopee') {
+                        // Kolom Shopee (49 kolom): samakan persis tipe string & format ribuan seperti ShopeeOrderController::exportData
+                        // agar sistem SO/DO internal (Delphi) tidak error "'' is not a valid floating point value"
+                        $giftRow[12] = '';                 // SKU Induk
+                        $giftRow[13] = $giftName;          // Nama Produk
+                        $giftRow[14] = $giftSku;           // Nomor Referensi SKU
+                        $giftRow[15] = $giftVariant;       // Nama Variasi
+                        $giftRow[18] = (string) $giftQty;  // Jumlah
+                        $giftRow[19] = '0';                // Returned quantity
+                        foreach ([16, 17, 20, 21, 22, 23, 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39] as $moneyCol) {
+                            if (array_key_exists($moneyCol, $giftRow)) {
+                                $giftRow[$moneyCol] = '0';
+                            }
+                        }
+                        // Total Harga Produk diisi '50.000' (format ribuan persis export Shopee reguler)
+                        if (array_key_exists(20, $giftRow)) {
+                            $giftRow[20] = '50.000';
+                        }
+                        if (array_key_exists(24, $giftRow) && trim((string) $giftRow[24]) === '') {
+                            $giftRow[24] = '0 gr';
+                        }
+                        if (array_key_exists(25, $giftRow) && trim((string) $giftRow[25]) === '') {
+                            $giftRow[25] = '1';
+                        }
+                        if (array_key_exists(26, $giftRow) && trim((string) $giftRow[26]) === '') {
+                            $giftRow[26] = '0 gr';
+                        }
+                        if (array_key_exists(30, $giftRow) && trim((string) $giftRow[30]) === '') {
+                            $giftRow[30] = 'N';
+                        }
+                    } else {
+                        // Kolom TikTok (65 kolom): ubah produk/SKU/variasi/qty & nolkan semua kolom nominal
+                        $giftRow[5] = '';            // SKU ID
+                        $giftRow[6] = $giftSku;      // Seller SKU
+                        $giftRow[7] = $giftName;     // Product Name
+                        $giftRow[8] = $giftVariant;  // Variation
+                        $giftRow[9] = $giftQty;      // Quantity
+                        $giftRow[10] = 0;            // Sku Quantity of return
+                        for ($moneyCol = 11; $moneyCol <= 28; $moneyCol++) {
+                            if (array_key_exists($moneyCol, $giftRow)) {
+                                $giftRow[$moneyCol] = 0;
+                            }
+                        }
+                        // SKU Subtotal After Discount (setara Total Harga Produk) diisi 50.000 untuk SO/DO internal
+                        if (array_key_exists(15, $giftRow)) {
+                            $giftRow[15] = 50000;
                         }
                     }
-                    // Total Harga Produk diisi '50.000' (format ribuan persis export Shopee reguler)
-                    if (array_key_exists(20, $giftRow)) {
-                        $giftRow[20] = '50.000';
-                    }
-                    if (array_key_exists(24, $giftRow) && trim((string) $giftRow[24]) === '') {
-                        $giftRow[24] = '0 gr';
-                    }
-                    if (array_key_exists(25, $giftRow) && trim((string) $giftRow[25]) === '') {
-                        $giftRow[25] = '1';
-                    }
-                    if (array_key_exists(26, $giftRow) && trim((string) $giftRow[26]) === '') {
-                        $giftRow[26] = '0 gr';
-                    }
-                    if (array_key_exists(30, $giftRow) && trim((string) $giftRow[30]) === '') {
-                        $giftRow[30] = 'N';
-                    }
-                } else {
-                    // Kolom TikTok (65 kolom): ubah produk/SKU/variasi/qty & nolkan semua kolom nominal
-                    $giftRow[5] = '';            // SKU ID
-                    $giftRow[6] = $giftSku;      // Seller SKU
-                    $giftRow[7] = $giftName;     // Product Name
-                    $giftRow[8] = $giftVariant;  // Variation
-                    $giftRow[9] = 1;             // Quantity
-                    $giftRow[10] = 0;            // Sku Quantity of return
-                    for ($moneyCol = 11; $moneyCol <= 28; $moneyCol++) {
-                        if (array_key_exists($moneyCol, $giftRow)) {
-                            $giftRow[$moneyCol] = 0;
-                        }
-                    }
-                    // SKU Subtotal After Discount (setara Total Harga Produk) diisi 50.000 untuk SO/DO internal
-                    if (array_key_exists(15, $giftRow)) {
-                        $giftRow[15] = 50000;
-                    }
+
+                    $finalRows[] = $giftRow;
+                    $giftRowCount++;
                 }
-
-                $finalRows[] = $giftRow;
-                $giftRowCount++;
             }
         }
 
@@ -1661,11 +1669,16 @@ XML;
         $this->ensureGiftColumnsReady();
 
         $validated = $request->validate([
-            'items'                => ['required', 'array', 'min:1'],
-            'items.*.order_number' => ['required', 'string'],
-            'items.*.gift_name'    => ['nullable', 'string', 'max:120'],
-            'items.*.gift_sku'     => ['nullable', 'string', 'max:150'],
-            'items.*.gift_variant' => ['nullable', 'string', 'max:200'],
+            'items'                       => ['required', 'array', 'min:1'],
+            'items.*.order_number'        => ['required', 'string'],
+            'items.*.gift_name'           => ['nullable', 'string', 'max:120'],
+            'items.*.gift_sku'            => ['nullable', 'string', 'max:150'],
+            'items.*.gift_variant'        => ['nullable', 'string', 'max:200'],
+            'items.*.gift_items'          => ['nullable', 'array'],
+            'items.*.gift_items.*.name'   => ['nullable', 'string', 'max:120'],
+            'items.*.gift_items.*.sku'    => ['nullable', 'string', 'max:150'],
+            'items.*.gift_items.*.variant'=> ['nullable', 'string', 'max:200'],
+            'items.*.gift_items.*.qty'    => ['nullable', 'integer', 'min:1'],
         ]);
 
         $items = $validated['items'];
@@ -1677,9 +1690,41 @@ XML;
         $dbOrders = ! empty($orderNumbersUpper)
             ? CutOffOrder::query()
                 ->whereIn(DB::raw('UPPER(TRIM(order_number))'), $orderNumbersUpper)
-                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'gift_enabled', 'gift_name', 'gift_sku', 'gift_variant'])
+                ->get(['id', 'order_number', 'channel', 'buyer_username', 'sku_utama', 'gift_enabled', 'gift_name', 'gift_sku', 'gift_variant', 'gift_items'])
                 ->keyBy(fn ($o) => strtoupper(trim((string) $o->order_number)))
             : collect();
+
+        $normalizeIncomingGifts = static function (array $item): array {
+            $rawList = is_array($item['gift_items'] ?? null) && count($item['gift_items']) > 0
+                ? $item['gift_items']
+                : [[
+                    'name'    => $item['gift_name'] ?? '',
+                    'sku'     => $item['gift_sku'] ?? '',
+                    'variant' => $item['gift_variant'] ?? '',
+                    'qty'     => 1,
+                ]];
+
+            $normalized = [];
+            foreach ($rawList as $g) {
+                $gName = trim((string) ($g['name'] ?? ''));
+                $gSku = trim((string) ($g['sku'] ?? ''));
+                $gVariant = trim((string) ($g['variant'] ?? ''));
+                if ($gName === '' && $gSku === '' && $gVariant === '') {
+                    continue;
+                }
+                if ($gName === '') {
+                    $gName = $gVariant !== '' ? $gVariant : 'VIRGO';
+                }
+                $normalized[] = [
+                    'name'    => $gName,
+                    'sku'     => $gSku,
+                    'variant' => $gVariant !== '' ? $gVariant : $gName,
+                    'qty'     => max(1, (int) ($g['qty'] ?? 1)),
+                ];
+            }
+
+            return $normalized;
+        };
 
         $matched = [];
         $unmatched = [];
@@ -1688,26 +1733,29 @@ XML;
         foreach ($items as $item) {
             $orderNo = trim((string) $item['order_number']);
             $orderKey = strtoupper($orderNo);
-            $newName = trim((string) ($item['gift_name'] ?? ''));
-            $newSku = trim((string) ($item['gift_sku'] ?? ''));
-            $newVariant = trim((string) ($item['gift_variant'] ?? ''));
+            $newGiftItems = $normalizeIncomingGifts($item);
 
-            if ($newName === '' && $newVariant === '' && $newSku === '') {
+            if (empty($newGiftItems)) {
                 continue;
             }
-            if ($newName === '') {
-                $newName = $newVariant !== '' ? $newVariant : 'VIRGO';
-            }
+
+            $first = $newGiftItems[0];
 
             if (isset($dbOrders[$orderKey])) {
+                /** @var CutOffOrder $db */
                 $db = $dbOrders[$orderKey];
-                $isChanged = ! $db->gift_enabled
-                    || trim((string) ($db->gift_name ?? '')) !== $newName
-                    || trim((string) ($db->gift_sku ?? '')) !== $newSku
-                    || trim((string) ($db->gift_variant ?? '')) !== $newVariant;
+                $currentGiftItems = $db->resolvedGiftItems();
+                $isChanged = ! $db->gift_enabled || json_encode($currentGiftItems) !== json_encode($newGiftItems);
                 if ($isChanged) {
                     $totalChanged++;
                 }
+
+                $currentSummary = ! empty($currentGiftItems)
+                    ? implode(' | ', array_map(
+                        fn ($g) => trim($g['variant'] . ($g['sku'] !== '' ? ' • ' . $g['sku'] : '') . ($g['qty'] > 1 ? ' (x' . $g['qty'] . ')' : '')),
+                        $currentGiftItems
+                    ))
+                    : null;
 
                 $matched[] = [
                     'id'              => $db->id,
@@ -1715,17 +1763,18 @@ XML;
                     'channel'         => $db->channel,
                     'buyer_username'  => $db->buyer_username,
                     'sku_utama'       => $db->sku_utama,
-                    'current_gift'    => $db->gift_enabled ? trim(($db->gift_name ?: 'VIRGO') . ($db->gift_sku ? ' • ' . $db->gift_sku : '')) : null,
-                    'new_gift_name'   => $newName,
-                    'new_gift_sku'    => $newSku,
-                    'new_gift_variant'=> $newVariant !== '' ? $newVariant : $newName,
+                    'current_gift'    => $currentSummary,
+                    'new_gift_name'   => $first['name'],
+                    'new_gift_sku'    => $first['sku'],
+                    'new_gift_variant'=> $first['variant'],
+                    'new_gift_items'  => $newGiftItems,
                     'is_changed'      => $isChanged,
                 ];
             } else {
                 $unmatched[] = [
                     'order_number' => $orderNo,
-                    'gift_sku'     => $newSku,
-                    'gift_variant' => $newVariant ?: $newName,
+                    'gift_sku'     => implode(', ', array_filter(array_map(fn ($g) => $g['sku'], $newGiftItems))),
+                    'gift_variant' => implode(', ', array_map(fn ($g) => $g['variant'] . ($g['qty'] > 1 ? ' (x' . $g['qty'] . ')' : ''), $newGiftItems)),
                     'reason'       => 'Nomor pesanan belum ada di Pesanan Cut Off',
                 ];
             }
@@ -1754,27 +1803,55 @@ XML;
         $this->ensureGiftColumnsReady();
 
         $validated = $request->validate([
-            'items'                => ['required', 'array', 'min:1'],
-            'items.*.order_number' => ['required', 'string'],
-            'items.*.gift_name'    => ['nullable', 'string', 'max:120'],
-            'items.*.gift_sku'     => ['nullable', 'string', 'max:150'],
-            'items.*.gift_variant' => ['nullable', 'string', 'max:200'],
+            'items'                       => ['required', 'array', 'min:1'],
+            'items.*.order_number'        => ['required', 'string'],
+            'items.*.gift_name'           => ['nullable', 'string', 'max:120'],
+            'items.*.gift_sku'            => ['nullable', 'string', 'max:150'],
+            'items.*.gift_variant'        => ['nullable', 'string', 'max:200'],
+            'items.*.gift_items'          => ['nullable', 'array'],
+            'items.*.gift_items.*.name'   => ['nullable', 'string', 'max:120'],
+            'items.*.gift_items.*.sku'    => ['nullable', 'string', 'max:150'],
+            'items.*.gift_items.*.variant'=> ['nullable', 'string', 'max:200'],
+            'items.*.gift_items.*.qty'    => ['nullable', 'integer', 'min:1'],
         ]);
 
         $updatedCount = 0;
         DB::transaction(function () use ($validated, &$updatedCount) {
             foreach ($validated['items'] as $item) {
                 $orderNumber = strtoupper(trim((string) $item['order_number']));
-                $giftName = trim((string) ($item['gift_name'] ?? 'VIRGO')) ?: 'VIRGO';
-                $giftSku = trim((string) ($item['gift_sku'] ?? ''));
-                $giftVariant = trim((string) ($item['gift_variant'] ?? ''));
+                $rawGiftList = is_array($item['gift_items'] ?? null) && count($item['gift_items']) > 0
+                    ? $item['gift_items']
+                    : [[
+                        'name'    => $item['gift_name'] ?? 'VIRGO',
+                        'sku'     => $item['gift_sku'] ?? '',
+                        'variant' => $item['gift_variant'] ?? '',
+                        'qty'     => 1,
+                    ]];
 
+                $normalizedGifts = [];
+                foreach ($rawGiftList as $g) {
+                    $gName = trim((string) ($g['name'] ?? 'VIRGO')) ?: 'VIRGO';
+                    $gSku = trim((string) ($g['sku'] ?? ''));
+                    $gVariant = trim((string) ($g['variant'] ?? $gName)) ?: $gName;
+                    $normalizedGifts[] = [
+                        'name'    => $gName,
+                        'sku'     => $gSku,
+                        'variant' => $gVariant,
+                        'qty'     => max(1, (int) ($g['qty'] ?? 1)),
+                    ];
+                }
+                if (empty($normalizedGifts)) {
+                    continue;
+                }
+
+                $first = $normalizedGifts[0];
                 $affected = CutOffOrder::whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNumber])
                     ->update([
                         'gift_enabled' => true,
-                        'gift_name'    => $giftName,
-                        'gift_sku'     => $giftSku !== '' ? $giftSku : null,
-                        'gift_variant' => $giftVariant !== '' ? $giftVariant : $giftName,
+                        'gift_name'    => $first['name'],
+                        'gift_sku'     => $first['sku'] !== '' ? $first['sku'] : null,
+                        'gift_variant' => $first['variant'],
+                        'gift_items'   => json_encode($normalizedGifts),
                     ]);
 
                 $updatedCount += $affected;
@@ -2626,42 +2703,52 @@ XML;
             }
 
             if ($hasGift) {
-                $giftName = trim((string) ($order->gift_name ?: 'VIRGO'));
-                $giftVariant = trim((string) ($order->gift_variant ?: $giftName));
-                $giftSku = trim((string) ($order->gift_sku ?: $giftName));
-                if (
-                    strcasecmp($giftVariant, $giftName) !== 0
-                    && (preg_match('/_\d{5,}/', $giftVariant) || strcasecmp($giftSku, $giftName) === 0)
-                    && ! preg_match('/_\d{5,}/', $giftSku)
-                ) {
-                    $giftSku = $giftVariant;
-                    $giftVariant = $giftName;
+                $giftList = $order->resolvedGiftItems();
+                $totalWithGifts = count($resultRows) + count($giftList);
+                foreach ($resultRows as &$mainRowRef) {
+                    $mainRowRef['item_total'] = $totalWithGifts;
                 }
-                $resultRows[] = [
-                    'tgl'                => $formattedDate,
-                    'no'                 => $no++,
-                    'toko'               => $tokoLabel,
-                    'no_pesanan'         => (string) $order->order_number,
-                    'jl_number'          => (string) ($order->gift_jl_number ?: ($order->jl_number ?? '')),
-                    'nama_barang'        => $giftVariant,
-                    'raw_product_name'   => $giftName,
-                    'sku_utama'          => $giftSku,
-                    'sku_pengganti'      => '',
-                    'info_gudang'        => '',
-                    'keterangan_solutif' => '',
-                    'qty'                => 1,
-                    'paket_resi'         => '0',
-                    'userpembeli'        => (string) ($order->buyer_username ?? ''),
-                    'est_bersih'         => 0.0,
-                    'pengiriman'         => (string) ($order->shipping_courier ?? ''),
-                    'order_status'       => $statusText,
-                    'is_cancelled'       => false,
-                    'is_gift'            => true,
-                    'is_multi_item'      => true,
-                    'item_index'         => count($resultRows) + 1,
-                    'item_total'         => count($resultRows) + 1,
-                    'is_separator'       => false,
-                ];
+                unset($mainRowRef);
+
+                foreach ($giftList as $gItem) {
+                    $giftName = trim((string) ($gItem['name'] ?: 'VIRGO'));
+                    $giftVariant = trim((string) ($gItem['variant'] ?: $giftName));
+                    $giftSku = trim((string) ($gItem['sku'] ?: $giftName));
+                    $giftQty = max(1, (int) ($gItem['qty'] ?? 1));
+                    if (
+                        strcasecmp($giftVariant, $giftName) !== 0
+                        && (preg_match('/_\d{5,}/', $giftVariant) || strcasecmp($giftSku, $giftName) === 0)
+                        && ! preg_match('/_\d{5,}/', $giftSku)
+                    ) {
+                        $giftSku = $giftVariant;
+                        $giftVariant = $giftName;
+                    }
+                    $resultRows[] = [
+                        'tgl'                => $formattedDate,
+                        'no'                 => $no++,
+                        'toko'               => $tokoLabel,
+                        'no_pesanan'         => (string) $order->order_number,
+                        'jl_number'          => (string) ($order->gift_jl_number ?: ($order->jl_number ?? '')),
+                        'nama_barang'        => $giftVariant,
+                        'raw_product_name'   => $giftName,
+                        'sku_utama'          => $giftSku,
+                        'sku_pengganti'      => '',
+                        'info_gudang'        => '',
+                        'keterangan_solutif' => '',
+                        'qty'                => $giftQty,
+                        'paket_resi'         => '0',
+                        'userpembeli'        => (string) ($order->buyer_username ?? ''),
+                        'est_bersih'         => 0.0,
+                        'pengiriman'         => (string) ($order->shipping_courier ?? ''),
+                        'order_status'       => $statusText,
+                        'is_cancelled'       => false,
+                        'is_gift'            => true,
+                        'is_multi_item'      => true,
+                        'item_index'         => count($resultRows) + 1,
+                        'item_total'         => $totalWithGifts,
+                        'is_separator'       => false,
+                    ];
+                }
             }
 
             return $resultRows;

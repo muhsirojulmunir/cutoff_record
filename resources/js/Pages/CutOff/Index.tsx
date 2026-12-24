@@ -49,9 +49,17 @@ interface CutOffOrder {
   gift_name?: string | null;
   gift_sku?: string | null;
   gift_variant?: string | null;
+  gift_items?: GiftItemEntry[] | null;
   gift_jl_number?: string | null;
   financial_breakdown?: CutOffOrderFinancialBreakdown | null;
 }
+
+type GiftItemEntry = {
+  name: string;
+  sku: string;
+  variant: string;
+  qty: number;
+};
 
 interface GiftPreviewMatchedItem {
   id: number;
@@ -63,6 +71,7 @@ interface GiftPreviewMatchedItem {
   new_gift_name: string;
   new_gift_sku: string;
   new_gift_variant: string;
+  new_gift_items?: GiftItemEntry[];
   is_changed: boolean;
 }
 
@@ -1761,6 +1770,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
         let skuCol = -1;
         let prodCol = -1;
         let varCol = -1;
+        let qtyCol = -1;
         let priceCols: number[] = [];
 
         for (let r = 0; r < Math.min(10, rows.length); r++) {
@@ -1780,6 +1790,9 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             );
             varCol = normalized.findIndex(
               (h) => h === 'nama variasi' || h === 'variation' || h === 'variasi'
+            );
+            qtyCol = normalized.findIndex(
+              (h) => h === 'jumlah' || h === 'quantity' || h === 'qty'
             );
             priceCols = normalized
               .map((h, idx) =>
@@ -1816,7 +1829,7 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           return isNaN(n) ? 0 : n;
         };
 
-        const extractedMap = new Map<string, { order_number: string; gift_name: string; gift_sku: string; gift_variant: string }>();
+        const extractedMap = new Map<string, { order_number: string; gift_items: GiftItemEntry[] }>();
 
         for (let r = headerRowIdx + 1; r < rows.length; r++) {
           const row = rows[r] || [];
@@ -1826,6 +1839,8 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           const skuVal = skuCol >= 0 ? String(row[skuCol] ?? '').trim() : '';
           const prodVal = prodCol >= 0 ? String(row[prodCol] ?? '').trim() : '';
           const varVal = varCol >= 0 ? String(row[varCol] ?? '').trim() : '';
+          const rawQty = qtyCol >= 0 ? parseInt(String(row[qtyCol] ?? '1').replace(/[^0-9]/g, ''), 10) : 1;
+          const giftQty = !isNaN(rawQty) && rawQty > 0 ? rawQty : 1;
 
           // Deteksi baris Gift:
           // 1) Kolom harga dasar/pembayaran = 0 (ciri khas baris gift hasil Export Gift, meski Total Harga Produk diisi 50.000), ATAU
@@ -1857,15 +1872,31 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
             resolvedVariant = baseGiftName;
           }
 
-          extractedMap.set(orderNo.toUpperCase(), {
-            order_number: orderNo,
-            gift_name: baseGiftName,
-            gift_sku: resolvedSku,
-            gift_variant: resolvedVariant,
-          });
+          const key = orderNo.toUpperCase();
+          const entry: GiftItemEntry = {
+            name: baseGiftName,
+            sku: resolvedSku,
+            variant: resolvedVariant,
+            qty: giftQty,
+          };
+          const existing = extractedMap.get(key);
+          if (existing) {
+            existing.gift_items.push(entry);
+          } else {
+            extractedMap.set(key, {
+              order_number: orderNo,
+              gift_items: [entry],
+            });
+          }
         }
 
-        const items = Array.from(extractedMap.values());
+        const items = Array.from(extractedMap.values()).map((g) => ({
+          order_number: g.order_number,
+          gift_name: g.gift_items[0].name,
+          gift_sku: g.gift_items[0].sku,
+          gift_variant: g.gift_items[0].variant,
+          gift_items: g.gift_items,
+        }));
         if (items.length === 0) {
           alert('Tidak ditemukan baris Gift (nominal Rp 0) pada file Excel ini. Pastikan menggunakan file dari Export Gift.');
           setIsParsingGift(false);
@@ -1911,6 +1942,9 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
           gift_name: m.new_gift_name,
           gift_sku: m.new_gift_sku,
           gift_variant: m.new_gift_variant,
+          gift_items: m.new_gift_items && m.new_gift_items.length > 0
+            ? m.new_gift_items
+            : [{ name: m.new_gift_name, sku: m.new_gift_sku, variant: m.new_gift_variant, qty: 1 }],
         })),
       },
       {
@@ -2778,13 +2812,22 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                         </div>
                       )}
                       {order.gift_enabled ? (
-                        <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 font-bold text-emerald-900">
-                            GIFT: {order.gift_variant || order.gift_name || 'VIRGO'}
-                          </span>
-                          <span className="font-mono text-emerald-800">
-                            {order.gift_sku ? order.gift_sku : 'SKU belum diisi'}
-                          </span>
+                        <div className="pt-1 flex flex-col gap-1 text-[10px]">
+                          {(order.gift_items && order.gift_items.length > 0
+                            ? order.gift_items
+                            : [{ name: order.gift_name || 'VIRGO', sku: order.gift_sku || '', variant: order.gift_variant || order.gift_name || 'VIRGO', qty: 1 }]
+                          ).map((g, gIdx, arr) => (
+                            <div key={gIdx} className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 font-bold text-emerald-900">
+                                {arr.length > 1 ? `GIFT ${gIdx + 1}: ` : 'GIFT: '}
+                                {g.variant || g.name || 'VIRGO'}
+                                {g.qty > 1 ? ` (x${g.qty})` : ''}
+                              </span>
+                              <span className="font-mono text-emerald-800">
+                                {g.sku ? g.sku : 'SKU belum diisi'}
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       ) : isOrderEligibleForGiftBadge(order, displayDate, isCancelled) ? (
                         <div className="pt-1">
@@ -3270,19 +3313,28 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
 
                           {/* Status Gift / Indikator Layak Gift (>= Rp 145.000) */}
                           {order.gift_enabled ? (
-                            <div className="mt-1.5 pt-1.5 border-t border-dashed border-emerald-200 flex flex-col gap-0.5">
-                              <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3 shrink-0">
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H5.25a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V21m-8.625-9.75h18c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125h-18c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
-                                </svg>
-                                GIFT: {order.gift_variant || order.gift_name || 'VIRGO'}
-                              </span>
-                              <span
-                                className={`font-mono text-[10px] truncate select-all ${order.gift_sku ? 'text-emerald-800 font-semibold' : 'text-amber-700'}`}
-                                title={order.gift_sku || 'Belum diisi SKU Gift via Import Gift'}
-                              >
-                                {order.gift_sku ? order.gift_sku : 'SKU gift belum diisi'}
-                              </span>
+                            <div className="mt-1.5 pt-1.5 border-t border-dashed border-emerald-200 flex flex-col gap-1">
+                              {(order.gift_items && order.gift_items.length > 0
+                                ? order.gift_items
+                                : [{ name: order.gift_name || 'VIRGO', sku: order.gift_sku || '', variant: order.gift_variant || order.gift_name || 'VIRGO', qty: 1 }]
+                              ).map((g, gIdx, arr) => (
+                                <div key={gIdx} className="flex flex-col gap-0.5">
+                                  <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
+                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3 shrink-0">
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H5.25a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V21m-8.625-9.75h18c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125h-18c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
+                                    </svg>
+                                    {arr.length > 1 ? `GIFT ${gIdx + 1}: ` : 'GIFT: '}
+                                    {g.variant || g.name || 'VIRGO'}
+                                    {g.qty > 1 ? ` (QTY: ${g.qty})` : ''}
+                                  </span>
+                                  <span
+                                    className={`font-mono text-[10px] truncate select-all ${g.sku ? 'text-emerald-800 font-semibold' : 'text-amber-700'}`}
+                                    title={g.sku || 'Belum diisi SKU Gift via Import Gift'}
+                                  >
+                                    {g.sku ? g.sku : 'SKU gift belum diisi'}
+                                  </span>
+                                </div>
+                              ))}
                             </div>
                           ) : isOrderEligibleForGiftBadge(order, displayDate, isCancelled) ? (
                             <div className="mt-1">
@@ -4800,8 +4852,19 @@ export default function CutOffIndex({ orders, filters, summary, channels = [], c
                               {item.current_gift || <span className="text-slate-400">— Belum ada</span>}
                             </td>
                             <td className="py-2 px-3">
-                              <p className="font-bold text-emerald-800">{item.new_gift_variant || item.new_gift_name}</p>
-                              <p className="font-mono text-[11px] text-slate-700">{item.new_gift_sku || '—'}</p>
+                              {(item.new_gift_items && item.new_gift_items.length > 0
+                                ? item.new_gift_items
+                                : [{ name: item.new_gift_name, sku: item.new_gift_sku, variant: item.new_gift_variant, qty: 1 }]
+                              ).map((g, gIdx, arr) => (
+                                <div key={gIdx} className={gIdx > 0 ? 'mt-1 pt-1 border-t border-slate-100' : ''}>
+                                  <p className="font-bold text-emerald-800">
+                                    {arr.length > 1 ? `${gIdx + 1}. ` : ''}
+                                    {g.variant || g.name}
+                                    {g.qty > 1 ? ` (x${g.qty})` : ''}
+                                  </p>
+                                  <p className="font-mono text-[11px] text-slate-700">{g.sku || '—'}</p>
+                                </div>
+                              ))}
                             </td>
                             <td className="py-2 px-3 text-center whitespace-nowrap">
                               {item.is_changed ? (
